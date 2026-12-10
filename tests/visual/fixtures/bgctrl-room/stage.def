@@ -1,0 +1,42 @@
+[Info]
+name = BGCtrl Room
+
+[BGDef]
+spr = stage0.sff
+
+[StageInfo]
+localcoord = 320,240
+
+[Camera]
+boundleft = -100
+boundright = 100
+
+[BG blinker]
+type = normal
+spriteno = 0,0
+id = 1
+start = -100,150
+delta = 0,0
+
+[BG mover]
+type = normal
+spriteno = 0,0
+id = 2
+start = 60,150
+delta = 0,0
+
+[BGCtrlDef hide-blinker]
+ctrlID = 1
+
+[BGCtrl hide]
+type = visible
+time = 60
+value = 0
+
+[BGCtrlDef move-mover]
+ctrlID = 2
+
+[BGCtrl move]
+type = posset
+time = 30
+x = 40

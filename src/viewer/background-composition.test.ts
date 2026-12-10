@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Sprite } from "../wasm/sff-types.ts";
-import type { BGAnimation, BGElement } from "../wasm/types.ts";
+import type { BGAnimation, BGCtrlState, BGElement } from "../wasm/types.ts";
 import {
   INITIAL_PLAYBACK_STATE,
   MAX_DELTA_MS,
@@ -12,11 +12,13 @@ import {
   collectSpriteRequests,
   computeSpriteTopLeft,
   resolveBgScale,
+  resolveElementAction,
   resolveLocalCoordSize,
   resolveParallaxPosition,
   sortElementsForComposition,
   spriteRequestKey,
   stageXToCanvasX,
+  stepAnimClock,
 } from "./background-composition.ts";
 
 function sprite(overrides: Partial<Sprite> = {}): Sprite {
@@ -913,5 +915,199 @@ describe("resolveLocalCoordSize", () => {
         localCoordHeight: Number.NaN,
       }),
     ).toEqual({ width: 320, height: 240 });
+  });
+});
+
+function ctrlState(overrides: Partial<BGCtrlState> = {}): BGCtrlState {
+  return {
+    name: "el",
+    visible: true,
+    enabled: true,
+    offsetX: 0,
+    offsetY: 0,
+    animAction: -1,
+    ...overrides,
+  };
+}
+
+describe("buildDrawPlan with controller state", () => {
+  const meta = new Map([[spriteRequestKey(0, 0), sprite()]]);
+  const pixels = new Map([
+    [
+      spriteRequestKey(0, 0),
+      { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
+    ],
+  ]);
+  const plan = (
+    states: BGCtrlState[] | null,
+    el: BGElement = element({ startX: 10, startY: 20 }),
+    camera = { x: 0, y: 0 },
+    scale = { x: 1, y: 1 },
+  ) => buildDrawPlan([el], meta, pixels, 320, camera, new Map(), scale, states);
+
+  it("does not draw an element the controllers hide", () => {
+    expect(plan([ctrlState({ visible: false })])).toEqual([]);
+  });
+
+  it("does not draw an element the controllers disable", () => {
+    expect(plan([ctrlState({ enabled: false })])).toEqual([]);
+  });
+
+  it("draws exactly as without controller state when the state is visible, enabled and unmoved", () => {
+    expect(plan([ctrlState()])).toEqual(plan(null));
+    expect(plan(null)).toHaveLength(1);
+  });
+
+  it("adds the controller offset to the element's start position", () => {
+    const [command] = plan([ctrlState({ offsetX: 7, offsetY: -3 })]);
+
+    expect(command).toMatchObject({ x: 160 + 10 + 7, y: 20 - 3 });
+  });
+
+  it("applies state by element index, not draw order, when layerNo order differs from array order", () => {
+    const front = element({ name: "front", layerNo: 1, startX: 0 });
+    const back = element({ name: "back", layerNo: 0, startX: 50 });
+
+    const drawn = (states: BGCtrlState[]) =>
+      buildDrawPlan(
+        [front, back],
+        meta,
+        pixels,
+        320,
+        { x: 0, y: 0 },
+        new Map(),
+        { x: 1, y: 1 },
+        states,
+      );
+
+    // Hiding index 0 (front) leaves only index 1 (back).
+    expect(
+      drawn([ctrlState({ visible: false }), ctrlState()]).map(
+        (c) => c.elementIndex,
+      ),
+    ).toEqual([1]);
+    // Moving index 0 (front) by 7 leaves back at 160 + 50.
+    const moved = drawn([ctrlState({ offsetX: 7 }), ctrlState()]);
+    expect(moved.map((c) => [c.elementIndex, c.x])).toEqual([
+      [1, 210],
+      [0, 167],
+    ]);
+  });
+
+  it("applies the Y offset through the stage's y scale", () => {
+    const [command] = plan(
+      [ctrlState({ offsetY: -3 })],
+      element({ startX: 0, startY: 20 }),
+      { x: 0, y: 0 },
+      { x: 1, y: 2 },
+    );
+
+    // (20 - 3) * 2 = 34, sprite axis at 0.
+    expect(command).toMatchObject({ y: 34 });
+  });
+
+  it("adds the offset before the parallax shift and the stage scale", () => {
+    const el = element({ startX: 10, startY: 20, deltaX: 0.5 });
+
+    const [command] = plan(
+      [ctrlState({ offsetX: 6 })],
+      el,
+      { x: 100, y: 0 },
+      { x: 2, y: 1 },
+    );
+
+    // (10 + 6) * 2 + 100 * 0.5 = 82
+    expect(command).toMatchObject({ x: 160 + 82 });
+  });
+});
+
+describe("resolveElementAction", () => {
+  const animations = { "200": animation(), "300": animation() };
+  const torch = element({ type: "anim", actionNumber: 200 });
+
+  it("keeps the element's own action when the controllers do not override it", () => {
+    expect(resolveElementAction(torch, ctrlState(), animations)).toBe(200);
+    expect(resolveElementAction(torch, undefined, animations)).toBe(200);
+  });
+
+  it("uses the overriding action when an animation block exists for it", () => {
+    expect(
+      resolveElementAction(torch, ctrlState({ animAction: 300 }), animations),
+    ).toBe(300);
+  });
+
+  it("keeps the own action when the overriding action has no animation block", () => {
+    expect(
+      resolveElementAction(torch, ctrlState({ animAction: 999 }), animations),
+    ).toBe(200);
+  });
+});
+
+describe("stepAnimClock", () => {
+  it("keeps the same base tick while the action is unchanged", () => {
+    expect(
+      stepAnimClock({ action: 200, baseTick: 0 }, 200, true, 12, 11),
+    ).toEqual({ action: 200, baseTick: 0 });
+  });
+
+  it("restarts from the current tick when the action changes", () => {
+    expect(
+      stepAnimClock({ action: 200, baseTick: 0 }, 300, true, 30, 29),
+    ).toEqual({ action: 300, baseTick: 30 });
+  });
+
+  it("restarts at the current tick on an action change even while the element is disabled", () => {
+    expect(
+      stepAnimClock({ action: 200, baseTick: 3 }, 300, false, 14, 10),
+    ).toEqual({ action: 300, baseTick: 14 });
+  });
+
+  it("freezes the animation while the element is disabled by pushing the base tick forward", () => {
+    // 4 ticks elapsed disabled: the animation must resume where it stopped.
+    expect(
+      stepAnimClock({ action: 200, baseTick: 3 }, 200, false, 14, 10),
+    ).toEqual({ action: 200, baseTick: 7 });
+  });
+});
+
+describe("collectSpriteRequests with every action requested", () => {
+  it("includes the frames of actions no element plays itself, for an anim element to switch to", () => {
+    const el = element({ type: "anim", actionNumber: 200 });
+    const animations = {
+      "200": animation({
+        frames: [{ sprite: { group: 0, image: 0 }, time: 5 }],
+      }),
+      "300": animation({
+        frames: [{ sprite: { group: 0, image: 1 }, time: 5 }],
+      }),
+    };
+
+    expect(collectSpriteRequests([el], animations)).toEqual([[0, 0]]);
+    expect(collectSpriteRequests([el], animations, true)).toEqual([
+      [0, 0],
+      [0, 1],
+    ]);
+  });
+});
+
+describe("classifyAnimationElements with an overriding action", () => {
+  it("classifies against the overriding action's block instead of the element's own", () => {
+    const el = element({ type: "anim", actionNumber: 999 });
+    const animations = { "300": animation() };
+    const resolved = new Map([[0, { group: 0, image: 0 }]]);
+    const meta = new Map([[spriteRequestKey(0, 0), sprite()]]);
+
+    const statuses = classifyAnimationElements(
+      [el],
+      animations,
+      resolved,
+      meta,
+      new Map([[0, 300]]),
+    );
+
+    expect(statuses.get(0)).toEqual({
+      kind: "resolved",
+      sprite: { group: 0, image: 0 },
+    });
   });
 });

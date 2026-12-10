@@ -62,6 +62,15 @@ describe("t / initAppI18n / onLocaleChange", () => {
     ).toBe("Impossible de lire stage.def : boom");
   });
 
+  it("translates the playback Reset control in both catalogs", async () => {
+    setNavigatorLanguage("en-US");
+    const instance = await initAppI18n();
+    expect(t("background.reset", "fallback")).toBe("Reset");
+
+    await instance.changeLanguage("fr");
+    expect(t("background.reset", "fallback")).toBe("Recommencer");
+  });
+
   it("falls back to the given default value, interpolated, for a key missing from every catalog", async () => {
     setNavigatorLanguage("en-US");
     await initAppI18n();

@@ -3,6 +3,7 @@ import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import {
   type WasmBridgeOptions,
   resolveAnimationFrames as defaultResolveAnimationFrames,
+  resolveBGCtrlState as defaultResolveBGCtrlState,
 } from "../wasm/bridge.ts";
 import {
   loadSpriteSheet as defaultLoadSpriteSheet,
@@ -12,6 +13,7 @@ import type { SffWasmBridgeOptions } from "../wasm/sff-bridge.ts";
 import type { Sprite } from "../wasm/sff-types.ts";
 import type {
   BGAnimation,
+  BGCtrlState,
   BGElement,
   SpriteRef,
   StageData,
@@ -43,6 +45,7 @@ import {
   translateDrawCommands,
 } from "./background-bounds.ts";
 import {
+  type AnimClock,
   type AnimationFrameStatus,
   type DrawCommand,
   INITIAL_PLAYBACK_STATE,
@@ -52,13 +55,18 @@ import {
   buildDrawPlan,
   classifyAnimationElements,
   collectSpriteRequests,
+  resolveElementAction,
   resolveLocalCoordSize,
   spriteRequestKey,
+  stepAnimClock,
 } from "./background-composition.ts";
 import {
   type ModelPreviewOptions,
   renderModelPreview as defaultRenderModelPreview,
 } from "./model-preview.ts";
+
+/** How many upcoming ticks one `resolveBGCtrlState` call resolves (one second of playback). */
+const CONTROLLER_WINDOW_TICKS = 60;
 
 export interface BackgroundPreviewOptions {
   /** Decodes sprite sheet metadata via the WASM bridge. Defaults to the real bridge; injectable for testing. */
@@ -69,7 +77,9 @@ export interface BackgroundPreviewOptions {
   bridgeOptions?: SffWasmBridgeOptions;
   /** Resolves the current frame of every animated BG element, once per playback tick. Defaults to the real `stage` WASM bridge; injectable for testing. */
   resolveAnimationFrames?: typeof defaultResolveAnimationFrames;
-  /** Forwarded to `resolveAnimationFrames`; injectable for testing. */
+  /** Resolves the BGCtrl controller state of the current tick, once per tick, only for a stage that has controllers. Defaults to the real `stage` WASM bridge; injectable for testing. */
+  resolveBGCtrlState?: typeof defaultResolveBGCtrlState;
+  /** Forwarded to `resolveAnimationFrames` and `resolveBGCtrlState`; injectable for testing. */
   stageBridgeOptions?: WasmBridgeOptions;
   /** Executes a draw plan on the canvas. Defaults to the real canvas 2D draw; injectable for testing. `hasModelLayer` (4th arg) tells it whether to skip its own opaque surface fill (backlog item 006) so a composited 3D layer behind it shows through. */
   drawComposition?: (
@@ -315,6 +325,16 @@ export function renderBackgroundPreview(
     globalThis.cancelAnimationFrame.bind(globalThis);
   const resolveAnimationFramesFn =
     options.resolveAnimationFrames ?? defaultResolveAnimationFrames;
+  const resolveBGCtrlStateFn =
+    options.resolveBGCtrlState ?? defaultResolveBGCtrlState;
+  const hasControllers = (loadedStage.bgCtrlDefs ?? []).length > 0;
+  // With controllers, an anim element may be switched to any action, so
+  // every action's sprites are decoded, not only the elements' own.
+  const spriteRequests = collectSpriteRequests(
+    elements,
+    loadedStage.animations,
+    hasControllers,
+  );
 
   const animatedElementIndices = elements
     .map((element, index) => (element.type === "anim" ? index : null))
@@ -327,6 +347,18 @@ export function renderBackgroundPreview(
   let resolvedSpriteByElementIndex = new Map<number, SpriteRef>();
   let animationStatusByElementIndex: ReadonlyMap<number, AnimationFrameStatus> =
     new Map();
+  // The controllers' state of the tick last resolved, one entry per element;
+  // `null` without controllers or when that tick's resolution failed.
+  let controllerStates: readonly BGCtrlState[] | null = null;
+  let animClocks = initialAnimClocks();
+  let previousTick = 0;
+  // The controller states of the next `CONTROLLER_WINDOW_TICKS` ticks, from
+  // one WASM call: that call re-parses the whole stage, so it is not made
+  // at every tick. `null` until filled, and again after a Reset.
+  let controllerWindow: {
+    firstTick: number;
+    states: BGCtrlState[][];
+  } | null = null;
   let rowMainSpansByIndex = new Map<number, HTMLElement>();
   let rowStatusSpansByIndex = new Map<number, HTMLElement>();
   let playbackState: PlaybackState = INITIAL_PLAYBACK_STATE;
@@ -357,6 +389,7 @@ export function renderBackgroundPreview(
       { x: playbackState.cameraX, y: 0 },
       animationStatusByElementIndex,
       { x: loadedStage.bgDef.xScale, y: loadedStage.bgDef.yScale },
+      controllerStates,
     );
 
     let width: number;
@@ -438,36 +471,127 @@ export function renderBackgroundPreview(
     });
   }
 
-  // Resolves every animated element that actually has a matching animation
-  // block, in one batched call (see stage's own docs/wasm.md) for the tick
-  // `playbackState` is currently at. An element with no matching block is
-  // never sent to the WASM bridge at all — there is nothing for it to
-  // resolve, and `classifyAnimationElements` already reports it as
-  // "no-animation" independent of any resolution attempt. On a whole-call
-  // failure (rejection or a typed `{ok:false}`), the previous resolution is
-  // left untouched (stale-but-valid) rather than crashing the playback loop
-  // or flashing every animated element to "broken" for one transient error.
-  async function resolveAnimationStatusesForCurrentTick(): Promise<void> {
-    const requestable = animatedElementIndices
-      .map((index) => ({
+  function initialAnimClocks(): Map<number, AnimClock> {
+    return new Map(
+      animatedElementIndices.map((index) => [
         index,
-        animation:
-          loadedStage.animations?.[
-            String((elements[index] as BGElement).actionNumber)
-          ],
-      }))
-      .filter(
-        (entry): entry is { index: number; animation: BGAnimation } =>
-          entry.animation !== undefined,
+        { action: (elements[index] as BGElement).actionNumber, baseTick: 0 },
+      ]),
+    );
+  }
+
+  // Returns the controllers' state for `tick`, from the cached window when
+  // it covers `tick`, else from a new WASM call for the window starting at
+  // `tick`. A failure (rejection or typed error) or a malformed answer
+  // returns `null`: this tick is drawn as a stage without controllers, and
+  // nothing is cached, so the next tick tries again.
+  async function resolveControllerStates(
+    tick: number,
+    firstStep: number,
+  ): Promise<readonly BGCtrlState[] | null> {
+    if (!hasControllers) return null;
+    const cached = stateFromWindow(tick);
+    if (cached) return cached;
+    try {
+      // The window starts at the first tick not yet stepped, so the ticks
+      // skipped between two drawn frames have their state too.
+      const ticks = Array.from(
+        { length: CONTROLLER_WINDOW_TICKS },
+        (_, i) => firstStep + i,
       );
+      const result = await resolveBGCtrlStateFn(
+        loadedStage,
+        ticks,
+        options.stageBridgeOptions,
+      );
+      if (!result.ok) return null;
+      controllerWindow = { firstTick: tick, states: result.states };
+      return stateFromWindow(tick);
+    } catch {
+      return null;
+    }
+  }
+
+  function stateFromWindow(tick: number): readonly BGCtrlState[] | null {
+    if (!controllerWindow) return null;
+    const states = controllerWindow.states[tick - controllerWindow.firstTick];
+    if (states?.length !== elements.length) return null;
+    return states;
+  }
+
+  // Resolves the controller state, then every animated element that
+  // actually has a matching animation block (its own, or the one a
+  // controller switched it to) in one batched call (see stage's own
+  // docs/wasm.md) for the tick `playbackState` is currently at. An element
+  // with no matching block is never sent to the WASM bridge at all — there
+  // is nothing for it to resolve, and `classifyAnimationElements` already
+  // reports it as "no-animation" independent of any resolution attempt. On
+  // a whole-call failure (rejection or a typed `{ok:false}`), the previous
+  // resolution is left untouched (stale-but-valid) rather than crashing the
+  // playback loop or flashing every animated element to "broken" for one
+  // transient error.
+  async function resolveAnimationStatusesForCurrentTick(): Promise<void> {
+    const tick = Math.floor(playbackState.elapsedTicksExact);
+    // Every tick since the last drawn one is stepped, with its own state;
+    // a repeated tick (a frame rate above 60 Hz, or tick 0 again) is
+    // stepped once.
+    const firstStep = tick > previousTick ? previousTick + 1 : tick;
+    controllerStates = await resolveControllerStates(tick, firstStep);
+    // A stage with controllers whose state is unavailable this tick: its
+    // elements are drawn on their own action and the persistent clocks are
+    // left alone, so a controller-selected animation is not restarted by one
+    // transient failure (Ikemen GO only changes an animation when a
+    // controller fires, stage.go:1860-1863).
+    const stateUnavailable = hasControllers && controllerStates === null;
+
+    const actionByElementIndex = new Map<number, number>();
+    const requestable: {
+      index: number;
+      animation: BGAnimation;
+      elapsedTicks: number;
+    }[] = [];
+    for (const index of animatedElementIndices) {
+      const element = elements[index] as BGElement;
+      const action = resolveElementAction(
+        element,
+        controllerStates?.[index],
+        loadedStage.animations,
+      );
+      actionByElementIndex.set(index, action);
+      let clock: AnimClock = { action, baseTick: 0 };
+      if (!stateUnavailable) {
+        clock = animClocks.get(index) as AnimClock;
+        for (let t = firstStep; t <= tick; t++) {
+          // A tick outside the window (a gap wider than it) uses the drawn
+          // tick's state.
+          const state = (stateFromWindow(t) ?? controllerStates)?.[index];
+          clock = stepAnimClock(
+            clock,
+            resolveElementAction(element, state, loadedStage.animations),
+            state?.enabled ?? true,
+            t,
+            t > previousTick ? t - 1 : t,
+          );
+        }
+        animClocks.set(index, clock);
+      }
+      const animation = loadedStage.animations?.[String(action)];
+      if (animation !== undefined) {
+        requestable.push({
+          index,
+          animation,
+          elapsedTicks: tick - clock.baseTick,
+        });
+      }
+    }
+    if (!stateUnavailable) previousTick = tick;
 
     if (requestable.length > 0) {
-      const elapsedTicksInt = Math.floor(playbackState.elapsedTicksExact);
       try {
         const result = await resolveAnimationFramesFn(
-          requestable.map((entry) => ({
-            animation: entry.animation,
-            elapsedTicks: elapsedTicksInt,
+          requestable.map(({ animation, elapsedTicks }) => ({
+            animation,
+            elapsedTicks,
           })),
           options.stageBridgeOptions,
         );
@@ -490,6 +614,7 @@ export function renderBackgroundPreview(
       loadedStage.animations,
       resolvedSpriteByElementIndex,
       spriteMetaByKey,
+      actionByElementIndex,
     );
   }
 
@@ -500,15 +625,19 @@ export function renderBackgroundPreview(
     lastFrameTimestamp = timestamp;
     playbackState = advancePlayback(playbackState, deltaMs);
 
-    await resolveAnimationStatusesForCurrentTick();
-    rebuildPlanAndDraw();
-    updateAnimRowLabels();
+    await redrawAtCurrentTick();
 
     // Re-check isPlaying: Pause may have been clicked while the await above
     // was in flight — never schedule one extra frame after pausing.
     if (isPlaying) {
       rafHandle = requestAnimationFrameFn((t) => void tick(t));
     }
+  }
+
+  async function redrawAtCurrentTick(): Promise<void> {
+    await resolveAnimationStatusesForCurrentTick();
+    rebuildPlanAndDraw();
+    updateAnimRowLabels();
   }
 
   function playPauseLabel(): string {
@@ -535,6 +664,23 @@ export function renderBackgroundPreview(
       cancelAnimationFrameFn(rafHandle);
       rafHandle = null;
     }
+  });
+
+  const resetButton = document.createElement("wuik-button");
+  resetButton.setAttribute("variant", "secondary");
+  resetButton.textContent = t("background.reset", "Reset");
+  localeRefreshers.push(() => {
+    resetButton.textContent = t("background.reset", "Reset");
+  });
+  resetButton.addEventListener("click", () => {
+    playbackState = INITIAL_PLAYBACK_STATE;
+    // The next tick while playing measures its delta from the reset, not
+    // from the frame drawn before it.
+    lastFrameTimestamp = null;
+    animClocks = initialAnimClocks();
+    previousTick = 0;
+    controllerWindow = null;
+    void redrawAtCurrentTick();
   });
 
   const unsubscribeLocale = onLocaleChange(() => {
@@ -565,8 +711,7 @@ export function renderBackgroundPreview(
     }
 
     pixelsByKey = new Map<string, ResolvedSpritePixels>();
-    const requests = collectSpriteRequests(elements, loadedStage.animations);
-    requests.forEach(([group, image], index) => {
+    spriteRequests.forEach(([group, image], index) => {
       const result = pixelResults[index];
       if (result?.ok) {
         pixelsByKey.set(spriteRequestKey(group, image), {
@@ -600,7 +745,7 @@ export function renderBackgroundPreview(
 
     const controls = document.createElement("wuik-toolbar");
     controls.className = "background-preview__controls";
-    controls.appendChild(playPauseButton);
+    controls.append(playPauseButton, resetButton);
 
     // Backlog item 014: the overview/game-window toggle only makes sense
     // for a 2D stage — a 3D stage's `stack` hosts its own independent 3D
@@ -666,7 +811,7 @@ export function renderBackgroundPreview(
     loadSpriteSheetFn(sffBytesNonNull, options.bridgeOptions),
     resolveSpritePixelsFn(
       sffBytesNonNull,
-      collectSpriteRequests(elements, loadedStage.animations),
+      spriteRequests,
       null,
       options.bridgeOptions,
     ),

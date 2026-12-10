@@ -79,6 +79,40 @@ export interface BGElement {
   tileSpacingY: number;
 }
 
+/** One `[BGCtrl <n>]` block: a timed effect on the BG elements its `ctrlIds` name. */
+export interface BGCtrl {
+  /** Lowercased controller type (`visible`, `posset`, `anim`, ...). */
+  type: string;
+  /** `ctrlID` list; `null` when absent or empty (the group's own list then applies). */
+  ctrlIds: number[] | null;
+  time: number;
+}
+
+/** One `[BGCtrlDef <name>]` group and the `[BGCtrl <n>]` blocks following it. */
+export interface BGCtrlDef {
+  name: string;
+  ctrlIds: number[] | null;
+  /** Ticks after which the group's own tick wraps; `0` for no loop. */
+  loopTime: number;
+  controllers: BGCtrl[] | null;
+}
+
+/**
+ * What the controllers make of one BG element at a given tick, as returned
+ * by `OpenKakutouStage.resolveBGCtrlState` (one per `StageData.elements`
+ * entry, in the same order).
+ */
+export interface BGCtrlState {
+  name: string;
+  visible: boolean;
+  enabled: boolean;
+  /** Added to the element's start position (posset/posadd/velset/veladd/sinx/siny). */
+  offsetX: number;
+  offsetY: number;
+  /** Action number set by an `anim` controller, `-1` when the element's own action applies. */
+  animAction: number;
+}
+
 /** The box the camera's own position is clamped to (`[Camera]` bounds). */
 export interface CameraBounds {
   left: number;
@@ -155,6 +189,12 @@ export interface StageData {
    * no animation blocks at all, mirroring the `elements` nil-map convention above.
    */
   animations: Record<string, BGAnimation> | null;
+  /**
+   * Every `[BGCtrlDef]` group; `null` (nil slice) when the stage has none —
+   * a stage without any is previewed exactly as before, with no
+   * `resolveBGCtrlState` call.
+   */
+  bgCtrlDefs: BGCtrlDef[] | null;
   cameraBounds: CameraBounds;
   stageBoundaries: StageBoundaries;
   model: Model;

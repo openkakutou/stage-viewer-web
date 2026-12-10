@@ -43,6 +43,7 @@
     "decodingSprites": "Décodage des sprites…",
     "play": "Lecture",
     "pause": "Pause",
+    "reset": "Recommencer",
     "unnamed": "(sans nom)",
     "rowSummary": "{{name}} · {{type}} · calque {{layerNo}} · ({{startX}}, {{startY}})",
     "statusNoAnimation": "aucun bloc d'animation correspondant",

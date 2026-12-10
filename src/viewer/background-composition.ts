@@ -4,7 +4,12 @@
 // .vibe/decisions/003-background-preview-composition-and-coordinate-mapping.md
 // for the reasoning behind every formula here.
 import type { Sprite } from "../wasm/sff-types.ts";
-import type { BGAnimation, BGElement, SpriteRef } from "../wasm/types.ts";
+import type {
+  BGAnimation,
+  BGCtrlState,
+  BGElement,
+  SpriteRef,
+} from "../wasm/types.ts";
 
 /**
  * Maps a stage-space X coordinate to a canvas pixel X coordinate. A stage's
@@ -183,11 +188,14 @@ export function spriteRequestKey(group: number, image: number): string {
  * currently showing. An `"anim"` element whose action number has no
  * matching block contributes nothing (there is nothing to decode).
  * Deduplicated, so a reference shared by several elements or frames only
- * decodes once.
+ * decodes once. With `allActions`, an `"anim"` element contributes the
+ * frames of every action instead of only its own, since a BGCtrl `anim`
+ * controller may switch it to any of them.
  */
 export function collectSpriteRequests(
   elements: readonly BGElement[],
   animations: Readonly<Record<string, BGAnimation>> | null = null,
+  allActions = false,
 ): [number, number][] {
   const seen = new Set<string>();
   const requests: [number, number][] = [];
@@ -204,10 +212,13 @@ export function collectSpriteRequests(
       continue;
     }
     if (element.type === "anim") {
-      const anim = animations?.[String(element.actionNumber)];
-      if (!anim) continue;
-      for (const frame of anim.frames)
-        add(frame.sprite.group, frame.sprite.image);
+      const own = animations?.[String(element.actionNumber)];
+      const candidates = allActions ? Object.values(animations ?? {}) : [own];
+      for (const anim of candidates) {
+        if (!anim) continue;
+        for (const frame of anim.frames)
+          add(frame.sprite.group, frame.sprite.image);
+      }
     }
   }
   return requests;
@@ -238,15 +249,17 @@ export function classifyAnimationElements(
   animations: Readonly<Record<string, BGAnimation>> | null,
   resolvedSpriteByElementIndex: ReadonlyMap<number, SpriteRef>,
   spriteMetaByKey: ReadonlyMap<string, Sprite>,
+  /** The action each element plays when it is not its own `actionNumber` (BGCtrl `anim` override). */
+  actionByElementIndex: ReadonlyMap<number, number> = new Map(),
 ): ReadonlyMap<number, AnimationFrameStatus> {
   const statuses = new Map<number, AnimationFrameStatus>();
 
   elements.forEach((element, elementIndex) => {
     if (element.type !== "anim") return;
 
-    const hasMatchingAnimation = Boolean(
-      animations?.[String(element.actionNumber)],
-    );
+    const action =
+      actionByElementIndex.get(elementIndex) ?? element.actionNumber;
+    const hasMatchingAnimation = Boolean(animations?.[String(action)]);
     if (!hasMatchingAnimation) {
       statuses.set(elementIndex, { kind: "no-animation" });
       return;
@@ -273,6 +286,58 @@ export function classifyAnimationElements(
   });
 
   return statuses;
+}
+
+/**
+ * The action an `"anim"` element plays at a tick: the one a BGCtrl `anim`
+ * controller set (`animAction >= 0`) when the stage has an animation block
+ * for it, else the element's own. Ikemen GO ignores a switch to an action
+ * that does not exist (`backGround.changeAnim`, stage.go:541-544), keeping
+ * the current animation.
+ *
+ * shortcut: only `"anim"` elements are switched; Ikemen GO's `changeAnim`
+ * (stage.go:536-560) applies to a BG element of any type, so an `anim`
+ * controller on a `normal`/`parallax` element is ignored here. Upgrade
+ * when a real stage needs it.
+ */
+export function resolveElementAction(
+  element: BGElement,
+  state: BGCtrlState | undefined,
+  animations: Readonly<Record<string, BGAnimation>> | null,
+): number {
+  if (!state || state.animAction < 0) return element.actionNumber;
+  if (!animations?.[String(state.animAction)]) return element.actionNumber;
+  return state.animAction;
+}
+
+/**
+ * An element's animation clock: the animation time is `tick - baseTick`.
+ * `action` is the action being played, to detect a switch.
+ */
+export interface AnimClock {
+  action: number;
+  baseTick: number;
+}
+
+/**
+ * Advances an element's animation clock from `previousTick` to `tick`.
+ * Switching action restarts the animation at `tick`. A disabled element
+ * does not step its animation in Ikemen GO (stage.go:2102, `if b.enabled
+ * && canStep`), so the base tick moves forward by the ticks spent
+ * disabled and the animation resumes where it stopped.
+ */
+export function stepAnimClock(
+  clock: AnimClock,
+  action: number,
+  enabled: boolean,
+  tick: number,
+  previousTick: number,
+): AnimClock {
+  if (action !== clock.action) return { action, baseTick: tick };
+  if (!enabled) {
+    return { action, baseTick: clock.baseTick + (tick - previousTick) };
+  }
+  return clock;
 }
 
 /** A resolved sprite's actual decoded pixels, at its own native resolution. */
@@ -364,6 +429,15 @@ export function buildDrawPlan(
    * scene to a zero-size point.
    */
   scale: { x: number; y: number } = { x: 1, y: 1 },
+  /**
+   * What the BGCtrl controllers make of each element at the tick being
+   * drawn (one entry per `elements` entry, same order), or `null` for a
+   * stage without controllers / a tick whose resolution failed. An element
+   * not `visible` or not `enabled` is not drawn (Ikemen GO draws only
+   * `b.visible && b.enabled`, stage.go:2218); `offsetX`/`offsetY` are added
+   * to its start position before the stage scale and the parallax shift.
+   */
+  controllerStates: readonly BGCtrlState[] | null = null,
 ): DrawCommand[] {
   const xScale = resolveBgScale(scale.x);
   const yScale = resolveBgScale(scale.y);
@@ -386,9 +460,19 @@ export function buildDrawPlan(
       continue;
     }
 
+    const controllerState = controllerStates?.[elementIndex];
+    if (
+      controllerState &&
+      !(controllerState.visible && controllerState.enabled)
+    ) {
+      continue;
+    }
+    const offsetX = controllerState?.offsetX ?? 0;
+    const offsetY = controllerState?.offsetY ?? 0;
+
     const position = resolveParallaxPosition(
-      element.startX * xScale,
-      element.startY * yScale,
+      (element.startX + offsetX) * xScale,
+      (element.startY + offsetY) * yScale,
       element.deltaX,
       element.deltaY,
       camera.x,

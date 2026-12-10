@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A stage whose look depends on background controllers (layers shown or hidden on a timer, moved, swaying, switching animation) is now played in the preview as Ikemen GO plays it, instead of being shown static or wrong. A stage whose controllers name several layers (`ctrlID = 7,8`) now loads.
+
+### Added
+
+- A "Reset" control next to Play/Pause returns the preview to its first moment, camera and animations included.
+
 ### Changed
+
+- Uses stage v0.19.0, which applies Ikemen GO's defaults to keys a stage omits (for example a layer without `delta` now scrolls with the camera).
 
 - Moved to the redesigned shared look (web-ui-kit 0.17, "Studio": dark by default, new colour tokens, 14 px text and 34 px controls).
 

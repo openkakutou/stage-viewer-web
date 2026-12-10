@@ -44,6 +44,7 @@ function stage(overrides: Partial<StageData> = {}): StageData {
     bgDef: bgDef(),
     elements: null,
     animations: null,
+    bgCtrlDefs: null,
     cameraBounds: { left: 0, right: 0, high: 0, low: 0 },
     stageBoundaries: { left: 0, right: 0, topBound: 0, bottomBound: 0 },
     model: model(),

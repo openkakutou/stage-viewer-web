@@ -5,8 +5,16 @@ import type {
   SpritePixelResult,
   SpriteSheetResult,
 } from "../wasm/sff-bridge.ts";
-import type { BGAnimation, BGElement, StageData } from "../wasm/types.ts";
-import { renderBackgroundPreview } from "./background-preview.ts";
+import type {
+  BGAnimation,
+  BGCtrlState,
+  BGElement,
+  StageData,
+} from "../wasm/types.ts";
+import {
+  type BackgroundPreviewOptions,
+  renderBackgroundPreview,
+} from "./background-preview.ts";
 
 function element(overrides: Partial<BGElement> = {}): BGElement {
   return {
@@ -51,6 +59,7 @@ function stageWith(
     },
     elements,
     animations,
+    bgCtrlDefs: null,
     cameraBounds: { left: 0, right: 0, high: 0, low: 0 },
     stageBoundaries: { left: 0, right: 0, topBound: 0, bottomBound: 0 },
     model: {
@@ -430,6 +439,631 @@ describe("renderBackgroundPreview", () => {
       resolveAnimationFrames.mockClear();
       raf.fire(16);
       expect(resolveAnimationFrames).not.toHaveBeenCalled();
+    });
+
+    describe("BGCtrl controllers", () => {
+      type Plan = {
+        elementIndex: number;
+        x: number;
+        y: number;
+        width: number;
+      }[];
+
+      function state(overrides: Partial<BGCtrlState> = {}): BGCtrlState {
+        return {
+          name: "el",
+          visible: true,
+          enabled: true,
+          offsetX: 0,
+          offsetY: 0,
+          animAction: -1,
+          ...overrides,
+        };
+      }
+
+      const action200: BGAnimation = {
+        frames: [{ sprite: { group: 0, image: 0 }, time: 10 }],
+        loopStart: 0,
+      };
+      const action300: BGAnimation = {
+        frames: [{ sprite: { group: 0, image: 1 }, time: 10 }],
+        loopStart: 0,
+      };
+      const controllerDefs = [
+        { name: "g", ctrlIds: null, loopTime: 0, controllers: [] },
+      ];
+
+      async function renderControlled(options: {
+        elements: BGElement[];
+        animations?: Record<string, BGAnimation> | null;
+        withControllers?: boolean;
+        resolveBGCtrlState: ReturnType<typeof vi.fn>;
+        resolveAnimationFrames?: ReturnType<typeof vi.fn>;
+        sheet?: SpriteSheetResult;
+        pixels?: SpritePixelResult[];
+      }) {
+        const raf = fakeRaf();
+        const root = document.createElement("div");
+        const stage = {
+          ...stageWith(options.elements, options.animations ?? null),
+          bgCtrlDefs: options.withControllers === false ? null : controllerDefs,
+        };
+        const drawComposition = vi.fn();
+        const resolveSpritePixels = stubResolveSpritePixels(
+          options.pixels ?? onePixelResult,
+        );
+        renderBackgroundPreview(root, stage, new Uint8Array(), {
+          loadSpriteSheet: stubLoadSpriteSheet(options.sheet ?? oneValidSprite),
+          resolveSpritePixels,
+          resolveAnimationFrames: (options.resolveAnimationFrames ??
+            vi.fn().mockResolvedValue({
+              ok: true,
+              sprites: [],
+            })) as BackgroundPreviewOptions["resolveAnimationFrames"],
+          resolveBGCtrlState:
+            options.resolveBGCtrlState as BackgroundPreviewOptions["resolveBGCtrlState"],
+          drawComposition,
+          requestAnimationFrame: raf.requestAnimationFrame,
+          cancelAnimationFrame: raf.cancelAnimationFrame,
+        });
+        await vi.waitFor(() => {
+          expect(drawComposition).toHaveBeenCalled();
+        });
+        const group = root.querySelector("wuik-radio-group") as HTMLElement;
+        group.dispatchEvent(
+          new CustomEvent("wuik-change", {
+            detail: { value: "game-window" },
+            bubbles: true,
+          }),
+        );
+        return { root, raf, drawComposition, resolveSpritePixels };
+      }
+
+      async function fireFrame(
+        raf: ReturnType<typeof fakeRaf>,
+        drawComposition: ReturnType<typeof vi.fn>,
+        timestamp: number,
+      ) {
+        const before = drawComposition.mock.calls.length;
+        raf.fire(timestamp);
+        await vi.waitFor(() => {
+          expect(drawComposition.mock.calls.length).toBeGreaterThan(before);
+        });
+      }
+
+      function lastPlan(drawComposition: ReturnType<typeof vi.fn>): Plan {
+        return drawComposition.mock.calls.at(-1)?.[1] as Plan;
+      }
+
+      function hideBetween10And20(_stage: StageData, ticks: number[]) {
+        return Promise.resolve({
+          ok: true,
+          states: ticks.map((tick) => [
+            state({ visible: tick < 10 || tick >= 20 }),
+          ]),
+        });
+      }
+
+      function buttonByText(root: HTMLElement, text: string): HTMLElement {
+        const button = Array.from(root.querySelectorAll("wuik-button")).find(
+          (el) => el.textContent === text,
+        );
+        if (!button) throw new Error(`${text} button not found`);
+        return button as HTMLElement;
+      }
+
+      it("does not draw an element at a tick where a controller hides it, and draws it again later", async () => {
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky" })],
+          resolveBGCtrlState: vi.fn(hideBetween10And20),
+        });
+        expect(lastPlan(drawComposition)).toHaveLength(1); // tick 0, initial render
+
+        playButton(root).click();
+        await fireFrame(raf, drawComposition, 0);
+        await fireFrame(raf, drawComposition, 100); // tick ~6
+        expect(lastPlan(drawComposition)).toHaveLength(1);
+        await fireFrame(raf, drawComposition, 200); // tick ~12
+        expect(lastPlan(drawComposition)).toHaveLength(0);
+        await fireFrame(raf, drawComposition, 300); // tick ~18
+        expect(lastPlan(drawComposition)).toHaveLength(0);
+        await fireFrame(raf, drawComposition, 400); // tick ~24
+        expect(lastPlan(drawComposition)).toHaveLength(1);
+      });
+
+      it("serves 60 consecutive ticks from one window call, then refills when playback leaves the window and on Reset", async () => {
+        const resolveBGCtrlState = vi.fn(hideBetween10And20);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky" })],
+          resolveBGCtrlState,
+        });
+        const windowTicks = (call: number) =>
+          resolveBGCtrlState.mock.calls[call]?.[1] as number[];
+        const range = (from: number) =>
+          Array.from({ length: 60 }, (_, i) => from + i);
+        expect(windowTicks(0)).toEqual(range(0));
+
+        playButton(root).click();
+        // 16 ms per frame is 0.96 tick: 50 frames reach tick 48, inside [0, 59].
+        for (let k = 0; k < 50; k++) {
+          await fireFrame(raf, drawComposition, k * 16);
+        }
+        expect(resolveBGCtrlState).toHaveBeenCalledTimes(1);
+
+        // Frame k=63 is the first one at tick 60 (63 * 0.96 = 60.48).
+        for (let k = 50; k < 70; k++) {
+          await fireFrame(raf, drawComposition, k * 16);
+        }
+        expect(resolveBGCtrlState).toHaveBeenCalledTimes(2);
+        expect(windowTicks(1)).toEqual(range(60));
+
+        buttonByText(root, "Reset").click();
+        await vi.waitFor(() => {
+          expect(resolveBGCtrlState).toHaveBeenCalledTimes(3);
+        });
+        expect(windowTicks(2)).toEqual(range(0));
+      });
+
+      it("moves an element by the controller's offset", async () => {
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky", startX: 10, startY: 20 })],
+          resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
+            Promise.resolve({
+              ok: true,
+              states: ticks.map((tick) => [
+                state({
+                  offsetX: tick >= 10 ? 7 : 0,
+                  offsetY: tick >= 10 ? -3 : 0,
+                }),
+              ]),
+            }),
+          ),
+        });
+        expect(lastPlan(drawComposition)[0]).toMatchObject({ x: 170, y: 20 });
+
+        playButton(root).click();
+        await fireFrame(raf, drawComposition, 0);
+        await fireFrame(raf, drawComposition, 100);
+        await fireFrame(raf, drawComposition, 200);
+
+        // 160 (half of the 320 local width) + 10 start + 7 offset; 20 start - 3.
+        expect(lastPlan(drawComposition)[0]).toMatchObject({ x: 177, y: 17 });
+      });
+
+      // Frames of 99 ms are 5.94 ticks each, so frame k is at tick
+      // floor(5.94 k): 0, 5, 11, 17, 23, 29, 35, 41, ...
+      const FRAME_MS = 99;
+
+      function requestsOf(resolveAnimationFrames: ReturnType<typeof vi.fn>) {
+        return resolveAnimationFrames.mock.calls.map(
+          (call) =>
+            (call[0] as { animation: BGAnimation; elapsedTicks: number }[])[0],
+        );
+      }
+
+      const echoRequestedSprite = (requests: { animation: BGAnimation }[]) =>
+        Promise.resolve({
+          ok: true,
+          sprites: requests.map((r) => r.animation.frames[0]?.sprite),
+        });
+
+      const twoSpriteSheet: SpriteSheetResult = {
+        ok: true,
+        spriteGroups: [
+          {
+            index: 0,
+            sprites: [
+              {
+                group: 0,
+                image: 0,
+                width: 40,
+                height: 20,
+                axisX: 0,
+                axisY: 0,
+                palette: 0,
+              },
+              {
+                group: 0,
+                image: 1,
+                width: 20,
+                height: 10,
+                axisX: 0,
+                axisY: 0,
+                palette: 0,
+              },
+            ],
+          },
+        ],
+      };
+      const twoSpritePixels: SpritePixelResult[] = [
+        {
+          ok: true,
+          pixels: new Uint8Array(40 * 20 * 4),
+          width: 40,
+          height: 20,
+        },
+        {
+          ok: true,
+          pixels: new Uint8Array(20 * 10 * 4),
+          width: 20,
+          height: 10,
+        },
+      ];
+      const torch = () =>
+        element({ type: "anim", actionNumber: 200, name: "torch" });
+      const switchAt10 = (_stage: StageData, ticks: number[]) =>
+        Promise.resolve({
+          ok: true,
+          states: ticks.map((tick) => [
+            state({ animAction: tick >= 10 ? 300 : -1 }),
+          ]),
+        });
+
+      it("plays the overriding action with its animation time restarted at the tick the action changed", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200, "300": action300 },
+          resolveBGCtrlState: vi.fn(switchAt10),
+          resolveAnimationFrames,
+        });
+
+        playButton(root).click();
+        for (let k = 0; k < 4; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+
+        // Frames at ticks 0, 5 (own action), 11, 17; the switch fires at tick 10.
+        const requests = requestsOf(resolveAnimationFrames).slice(1); // skip the initial render
+        expect(requests.map((r) => r?.animation)).toEqual([
+          action200,
+          action200,
+          action300,
+          action300,
+        ]);
+        expect(requests.map((r) => r?.elapsedTicks)).toEqual([0, 5, 1, 7]);
+      });
+
+      it("draws the other action's frame once a controller switches the animation", async () => {
+        const { root, raf, drawComposition, resolveSpritePixels } =
+          await renderControlled({
+            elements: [torch()],
+            animations: { "200": action200, "300": action300 },
+            resolveBGCtrlState: vi.fn(switchAt10),
+            resolveAnimationFrames: vi.fn(echoRequestedSprite),
+            sheet: twoSpriteSheet,
+            pixels: twoSpritePixels,
+          });
+        // Both actions' sprites are decoded: the switch needs action 300's pixels.
+        expect(resolveSpritePixels.mock.calls[0]?.[1]).toEqual([
+          [0, 0],
+          [0, 1],
+        ]);
+        expect(lastPlan(drawComposition)[0]?.width).toBe(40);
+
+        playButton(root).click();
+        for (let k = 0; k < 3; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+
+        // Tick 11: action 300's sprite, 20 px wide instead of 40.
+        expect(lastPlan(drawComposition)[0]?.width).toBe(20);
+      });
+
+      it("decodes only each element's own action sprites for a stage without controllers", async () => {
+        const { resolveSpritePixels } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200, "300": action300 },
+          withControllers: false,
+          resolveBGCtrlState: vi.fn(),
+          sheet: twoSpriteSheet,
+          pixels: twoSpritePixels,
+        });
+
+        expect(resolveSpritePixels.mock.calls[0]?.[1]).toEqual([[0, 0]]);
+      });
+
+      it("freezes a controller-disabled anim element's animation and resumes it from the frozen value", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200 },
+          resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
+            Promise.resolve({
+              ok: true,
+              states: ticks.map((tick) => [
+                state({ enabled: !(tick >= 10 && tick < 20) }),
+              ]),
+            }),
+          ),
+          resolveAnimationFrames,
+        });
+
+        playButton(root).click();
+        for (let k = 0; k < 7; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+
+        // Frames at ticks 0, 5, 11, 17, 23, 29, 35; disabled for ticks 10..19,
+        // each of which pushes the base tick forward by one: 11 - 2, 17 - 8,
+        // 23 - 10, ...
+        const elapsed = requestsOf(resolveAnimationFrames)
+          .slice(1)
+          .map((r) => r?.elapsedTicks);
+        expect(elapsed).toEqual([0, 5, 9, 9, 13, 19, 25]);
+      });
+
+      it("restarts an animation at the tick a controller switched it, even when that tick was skipped between two frames", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200, "300": action300 },
+          resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
+            Promise.resolve({
+              ok: true,
+              states: ticks.map((tick) => [
+                state({ animAction: tick >= 8 ? 300 : -1 }),
+              ]),
+            }),
+          ),
+          resolveAnimationFrames,
+        });
+
+        playButton(root).click();
+        for (let k = 0; k < 3; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+
+        // Frames at ticks 0, 5, 11: the switch at tick 8 was never drawn.
+        const requests = requestsOf(resolveAnimationFrames).slice(1);
+        expect(requests.map((r) => r?.animation)).toEqual([
+          action200,
+          action200,
+          action300,
+        ]);
+        expect(requests.map((r) => r?.elapsedTicks)).toEqual([0, 5, 3]);
+      });
+
+      it("freezes the animation for a tick the controller disabled it on, even when that tick was skipped between two frames", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200 },
+          resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
+            Promise.resolve({
+              ok: true,
+              states: ticks.map((tick) => [state({ enabled: tick !== 8 })]),
+            }),
+          ),
+          resolveAnimationFrames,
+        });
+
+        playButton(root).click();
+        for (let k = 0; k < 3; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+
+        // Frames at ticks 0, 5, 11; only tick 8 is disabled: 11 - 1 frozen tick.
+        const elapsed = requestsOf(resolveAnimationFrames)
+          .slice(1)
+          .map((r) => r?.elapsedTicks);
+        expect(elapsed).toEqual([0, 5, 10]);
+      });
+
+      it("keeps a controller-selected animation running across a tick whose resolution failed", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const resolveBGCtrlState = vi
+          .fn(switchAt10)
+          .mockImplementationOnce(switchAt10) // initial render: ticks 0..59
+          .mockImplementationOnce(() => Promise.reject(new Error("wasm gone")));
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200, "300": action300 },
+          resolveBGCtrlState,
+          resolveAnimationFrames,
+        });
+
+        playButton(root).click();
+        // Ticks 0, 5, 11 (switch fired at tick 10, base 10), ..., 59 (frame 10), 65 (frame 11,
+        // outside the window: the call fails), 71 (frame 12: succeeds).
+        for (let k = 0; k < 13; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+
+        const requests = requestsOf(resolveAnimationFrames).slice(1);
+        // Failed tick 65: drawn with the element's own action.
+        expect(requests[11]?.animation).toEqual(action200);
+        // Tick 71: still action 300, counted from the switch at tick 10.
+        expect(requests[12]?.animation).toEqual(action300);
+        expect(requests[12]?.elapsedTicks).toBe(61);
+      });
+
+      it("never calls resolveBGCtrlState for a stage without any BGCtrlDef, and draws as before", async () => {
+        const resolveBGCtrlState = vi.fn();
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky" })],
+          withControllers: false,
+          resolveBGCtrlState,
+        });
+
+        playButton(root).click();
+        await fireFrame(raf, drawComposition, 0);
+        await fireFrame(raf, drawComposition, 100);
+
+        expect(resolveBGCtrlState).not.toHaveBeenCalled();
+        expect(lastPlan(drawComposition)).toHaveLength(1);
+      });
+
+      it("keeps playing and draws the element without controller state when a tick's resolution fails", async () => {
+        const resolveBGCtrlState = vi
+          .fn()
+          .mockResolvedValueOnce({
+            ok: true,
+            states: [[state({ visible: false })]],
+          })
+          .mockRejectedValueOnce(new Error("wasm gone"))
+          .mockResolvedValueOnce({ ok: false, error: "bad request" });
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky" })],
+          resolveBGCtrlState,
+        });
+        expect(lastPlan(drawComposition)).toHaveLength(0); // hidden at tick 0
+
+        playButton(root).click();
+        await fireFrame(raf, drawComposition, 0); // tick 0, served from the window
+        expect(lastPlan(drawComposition)).toHaveLength(0);
+        await fireFrame(raf, drawComposition, 100); // tick 6: call rejects
+        expect(lastPlan(drawComposition)).toHaveLength(1);
+        expect(raf.isQueued()).toBe(true);
+
+        await fireFrame(raf, drawComposition, 200); // tick 12: typed error
+        expect(lastPlan(drawComposition)).toHaveLength(1);
+        expect(raf.isQueued()).toBe(true);
+      });
+
+      it.each([
+        ["an empty tick list", { ok: true, states: [] }],
+        ["an empty state array", { ok: true, states: [[]] }],
+        [
+          "a state array longer than the element list",
+          { ok: true, states: [[state({ visible: false }), state()]] },
+        ],
+      ])(
+        "draws as without controllers when the module answers %s",
+        async (_name, answer) => {
+          const { drawComposition } = await renderControlled({
+            elements: [element({ name: "sky" })],
+            resolveBGCtrlState: vi.fn().mockResolvedValue(answer),
+          });
+
+          expect(lastPlan(drawComposition)).toHaveLength(1);
+        },
+      );
+
+      it("returns to tick 0 on Reset while playing, camera and controller state included", async () => {
+        const resolveBGCtrlState = vi.fn(hideBetween10And20);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky", startX: 10, deltaX: 1 })],
+          resolveBGCtrlState,
+        });
+        const initialX = lastPlan(drawComposition)[0]?.x;
+
+        playButton(root).click();
+        await fireFrame(raf, drawComposition, 0);
+        await fireFrame(raf, drawComposition, 100);
+        await fireFrame(raf, drawComposition, 200); // hidden at tick ~12
+        expect(lastPlan(drawComposition)).toHaveLength(0);
+
+        const before = drawComposition.mock.calls.length;
+        buttonByText(root, "Reset").click();
+        await vi.waitFor(() => {
+          expect(drawComposition.mock.calls.length).toBeGreaterThan(before);
+        });
+
+        expect((resolveBGCtrlState.mock.calls.at(-1)?.[1] as number[])[0]).toBe(
+          0,
+        );
+        expect(lastPlan(drawComposition)[0]?.x).toBe(initialX);
+        expect(playButton(root).textContent).toBe("Pause"); // still playing
+
+        await fireFrame(raf, drawComposition, 300);
+        // The next frame measures its delta from the reset: still tick 0, so
+        // the camera has not moved either.
+        expect(lastPlan(drawComposition)[0]?.x).toBe(initialX);
+      });
+
+      it("restarts a switched anim element on its own action at elapsed 0 after Reset while playing", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200, "300": action300 },
+          resolveBGCtrlState: vi.fn(switchAt10),
+          resolveAnimationFrames,
+        });
+        playButton(root).click();
+        for (let k = 0; k < 4; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+        expect(requestsOf(resolveAnimationFrames).at(-1)?.animation).toEqual(
+          action300,
+        );
+
+        const before = resolveAnimationFrames.mock.calls.length;
+        buttonByText(root, "Reset").click();
+        await vi.waitFor(() => {
+          expect(resolveAnimationFrames.mock.calls.length).toBeGreaterThan(
+            before,
+          );
+        });
+        expect(requestsOf(resolveAnimationFrames).at(-1)).toEqual({
+          animation: action200,
+          elapsedTicks: 0,
+        });
+
+        await fireFrame(raf, drawComposition, 5000);
+        expect(requestsOf(resolveAnimationFrames).at(-1)).toEqual({
+          animation: action200,
+          elapsedTicks: 0,
+        });
+      });
+
+      it("restarts a frozen anim element at elapsed 0 after Reset while paused", async () => {
+        const resolveAnimationFrames = vi.fn(echoRequestedSprite);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [torch()],
+          animations: { "200": action200 },
+          resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
+            Promise.resolve({
+              ok: true,
+              states: ticks.map((tick) => [state({ enabled: tick < 10 })]),
+            }),
+          ),
+          resolveAnimationFrames,
+        });
+        playButton(root).click();
+        for (let k = 0; k < 4; k++) {
+          await fireFrame(raf, drawComposition, k * FRAME_MS);
+        }
+        playButton(root).click(); // pause, frame at tick 17: ticks 10..17 frozen
+        expect(requestsOf(resolveAnimationFrames).at(-1)?.elapsedTicks).toBe(9);
+
+        const before = resolveAnimationFrames.mock.calls.length;
+        buttonByText(root, "Reset").click();
+        await vi.waitFor(() => {
+          expect(resolveAnimationFrames.mock.calls.length).toBeGreaterThan(
+            before,
+          );
+        });
+
+        expect(requestsOf(resolveAnimationFrames).at(-1)).toEqual({
+          animation: action200,
+          elapsedTicks: 0,
+        });
+      });
+
+      it("returns to tick 0 on Reset while paused, redrawing immediately", async () => {
+        const resolveBGCtrlState = vi.fn(hideBetween10And20);
+        const { root, raf, drawComposition } = await renderControlled({
+          elements: [element({ name: "sky" })],
+          resolveBGCtrlState,
+        });
+        playButton(root).click();
+        await fireFrame(raf, drawComposition, 0);
+        await fireFrame(raf, drawComposition, 100);
+        await fireFrame(raf, drawComposition, 200);
+        playButton(root).click(); // pause
+        expect(lastPlan(drawComposition)).toHaveLength(0);
+
+        const before = drawComposition.mock.calls.length;
+        buttonByText(root, "Reset").click();
+        await vi.waitFor(() => {
+          expect(drawComposition.mock.calls.length).toBeGreaterThan(before);
+        });
+
+        expect(lastPlan(drawComposition)).toHaveLength(1);
+        expect(playButton(root).textContent).toBe("Play");
+        expect(raf.isQueued()).toBe(false);
+      });
     });
   });
 

@@ -9,6 +9,7 @@
 // `OpenKakutouStage.save` is never called here).
 import type {
   BGAnimation,
+  BGCtrlState,
   SpriteRef,
   StageData,
   StageResult,
@@ -42,8 +43,15 @@ interface RawResolveAnimationFramesResult {
   error: string | null;
 }
 
+/** The `{states, error}` shape returned synchronously by `OpenKakutouStage.resolveBGCtrlState`. */
+interface RawResolveBGCtrlStateResult {
+  states: BGCtrlState[][] | null;
+  error: string | null;
+}
+
 interface OpenKakutouStageGlobal {
   load(defBytes: Uint8Array): RawLoadResult;
+  resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult;
   resolveAnimationFrames(requestsJSON: string): RawResolveAnimationFramesResult;
 }
 
@@ -53,6 +61,11 @@ interface OpenKakutouStageGlobal {
  */
 export type ResolveAnimationFramesResult =
   | { ok: true; sprites: SpriteRef[] }
+  | { ok: false; error: string };
+
+/** Result of the typed `resolveBGCtrlState` wrapper: one `BGCtrlState[]` per requested tick. */
+export type ResolveBGCtrlStateResult =
+  | { ok: true; states: BGCtrlState[][] }
   | { ok: false; error: string };
 
 export interface WasmBridgeOptions {
@@ -194,4 +207,49 @@ export async function resolveAnimationFrames(
   }
 
   return { ok: true, sprites: raw.sprites };
+}
+
+// The stage is serialized once per loaded stage, not once per playback tick:
+// the request is `{"stage": <that JSON>, "ticks": [...]}`, built by hand.
+const stageJSONCache = new WeakMap<StageData, string>();
+
+function stageToJSON(stage: StageData): string {
+  let json = stageJSONCache.get(stage);
+  if (json === undefined) {
+    json = JSON.stringify(stage);
+    stageJSONCache.set(stage, json);
+  }
+  return json;
+}
+
+/**
+ * Resolves what the stage's BGCtrl controllers make of every BG element at
+ * each requested tick, in one batched WASM call (see `stage`'s
+ * `docs/wasm.md`, "Resolving controller-driven layer state"). `states` holds
+ * one array per tick, in `ticks` order, each with one entry per
+ * `stage.elements` entry.
+ */
+export async function resolveBGCtrlState(
+  stage: StageData,
+  ticks: readonly number[],
+  options: WasmBridgeOptions = {},
+): Promise<ResolveBGCtrlStateResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().resolveBGCtrlState(
+    `{"stage":${stageToJSON(stage)},"ticks":${JSON.stringify(ticks)}}`,
+  );
+
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.states === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.resolveBGCtrlState returned neither states nor an error",
+    };
+  }
+
+  return { ok: true, states: raw.states };
 }

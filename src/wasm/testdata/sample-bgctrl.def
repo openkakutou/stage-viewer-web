@@ -1,0 +1,53 @@
+[Info]
+name = Controller Room
+
+[BGDef]
+spr = stage0.sff
+
+[StageInfo]
+localcoord = 320,240
+
+[BG sky]
+type = normal
+spriteno = 0,0
+id = 1
+start = 0,0
+
+[BG torch]
+type = anim
+actionno = 200
+id = 2
+start = 50,30
+
+[Begin Action 200]
+0,0, 0,0, 10
+
+[Begin Action 300]
+0,1, 0,0, 10
+
+[BGCtrlDef hide-sky]
+ctrlID = 1
+
+[BGCtrl hide]
+type = visible
+time = 10
+value = 0
+
+[BGCtrl show]
+type = visible
+time = 20
+value = 1
+
+[BGCtrlDef move-torch]
+ctrlID = 2
+
+[BGCtrl move]
+type = posset
+time = 5
+x = 7
+y = -3
+
+[BGCtrl swap]
+type = anim
+time = 30
+value = 300

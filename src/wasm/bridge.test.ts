@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadStage,
   resetWasmBridgeForTests,
   resolveAnimationFrames,
+  resolveBGCtrlState,
 } from "./bridge.ts";
 import type { WasmBridgeOptions } from "./bridge.ts";
 
@@ -75,7 +76,36 @@ describe("loadStage", () => {
       tileY: 0,
       tileSpacingX: 0,
       tileSpacingY: 0,
+      // Ikemen GO defaults the library applies to keys the .def omits.
+      scaleStartX: 1,
+      scaleStartY: 1,
+      scaleDeltaX: 0,
+      scaleDeltaY: 0,
+      xScaleTop: 1,
+      xScaleBottom: 1,
     });
+  });
+
+  it("maps a BGCtrlDef group with its ctrlIds list and controllers", async () => {
+    const result = await loadStage(fixture("sample-bgctrl.def"), testOptions);
+    if (!result.ok) throw new Error("expected ok result");
+
+    expect(result.stage.bgCtrlDefs).toHaveLength(2);
+    expect(result.stage.bgCtrlDefs?.[0]).toMatchObject({
+      name: "hide-sky",
+      ctrlIds: [1],
+      controllers: [
+        { type: "visible", time: 10 },
+        { type: "visible", time: 20 },
+      ],
+    });
+  });
+
+  it("reports a stage without any BGCtrlDef as having none", async () => {
+    const result = await loadStage(defBytes, testOptions);
+    if (!result.ok) throw new Error("expected ok result");
+
+    expect(result.stage.bgCtrlDefs ?? []).toHaveLength(0);
   });
 
   it("maps the stage's name, and reports a missing author as an empty string", async () => {
@@ -242,5 +272,92 @@ describe("resolveAnimationFrames", () => {
       { group: -1, image: -1 },
       { group: 2, image: 2 },
     ]);
+  });
+});
+
+describe("resolveBGCtrlState", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function controllerStage() {
+    const result = await loadStage(fixture("sample-bgctrl.def"), testOptions);
+    if (!result.ok) throw new Error("expected ok result");
+    return result.stage;
+  }
+
+  it("resolves one array of per-element states per requested tick, in stage.elements order", async () => {
+    const stage = await controllerStage();
+
+    const result = await resolveBGCtrlState(stage, [0, 10, 20], testOptions);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.states).toHaveLength(3);
+    // sky: visible until the tick-10 controller hides it, shown again at tick 20.
+    expect(result.states.map((tick) => tick[0]?.visible)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(result.states[0]?.map((state) => state.name)).toEqual([
+      "sky",
+      "torch",
+    ]);
+  });
+
+  it("resolves a position offset and an animation action override for the targeted element", async () => {
+    const stage = await controllerStage();
+
+    const result = await resolveBGCtrlState(stage, [0, 5, 30], testOptions);
+
+    if (!result.ok) throw new Error("expected ok result");
+    const torchAt = (i: number) => result.states[i]?.[1];
+    expect(torchAt(0)).toMatchObject({
+      offsetX: 0,
+      offsetY: 0,
+      animAction: -1,
+      enabled: true,
+    });
+    expect(torchAt(1)).toMatchObject({ offsetX: 7, offsetY: -3 });
+    expect(torchAt(2)).toMatchObject({
+      offsetX: 7,
+      offsetY: -3,
+      animAction: 300,
+    });
+  });
+
+  it("returns a typed error when the module reports one", async () => {
+    const stage = await controllerStage();
+    const module = (
+      globalThis as unknown as {
+        OpenKakutouStage: { resolveBGCtrlState: (json: string) => unknown };
+      }
+    ).OpenKakutouStage;
+    vi.spyOn(module, "resolveBGCtrlState").mockReturnValue({
+      states: null,
+      error: "bad request",
+    });
+
+    const result = await resolveBGCtrlState(stage, [0], testOptions);
+
+    expect(result).toEqual({ ok: false, error: "bad request" });
+  });
+
+  it("returns a typed error when the module returns neither states nor an error", async () => {
+    const stage = await controllerStage();
+    const module = (
+      globalThis as unknown as {
+        OpenKakutouStage: { resolveBGCtrlState: (json: string) => unknown };
+      }
+    ).OpenKakutouStage;
+    vi.spyOn(module, "resolveBGCtrlState").mockReturnValue({
+      states: null,
+      error: null,
+    });
+
+    const result = await resolveBGCtrlState(stage, [0], testOptions);
+
+    expect(result.ok).toBe(false);
   });
 });

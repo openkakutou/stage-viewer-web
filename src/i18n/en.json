@@ -43,6 +43,7 @@
     "decodingSprites": "Decoding sprites…",
     "play": "Play",
     "pause": "Pause",
+    "reset": "Reset",
     "unnamed": "(unnamed)",
     "rowSummary": "{{name}} · {{type}} · layer {{layerNo}} · ({{startX}}, {{startY}})",
     "statusNoAnimation": "no matching animation block",

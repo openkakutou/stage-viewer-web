@@ -33,6 +33,14 @@ elements of its own (the 3D model is the entire background), so this
 exercises the model-only preview path (backlog item 006) rather than the
 2D composition path `dengeki-subway/` covers.
 
+## `bgctrl-room/`
+
+A hand-written minimal stage (not a corpus stage): `stage.def` with two BG
+layers and two BGCtrl controllers (hide `blinker` at tick 60, move `mover`
+40 px right at tick 30), on `stage0.sff`, a copy of `src/wasm/testdata/v1-basic.sff`
+(one 57x103 sprite). Read by `bgctrl-playback.spec.ts`, which checks the
+canvas pixels rather than a baseline.
+
 ## Regenerating
 
 There is no trimming tool for these binary formats (unlike the sibling Go
