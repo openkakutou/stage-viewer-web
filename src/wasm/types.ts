@@ -77,6 +77,10 @@ export interface BGElement {
   tileY: number;
   tileSpacingX: number;
   tileSpacingY: number;
+  /** True when the `.def` gave no `spriteno` this element's type reads (stage v0.21+). */
+  noSprite?: boolean;
+  /** True when the `.def` gave no `actionno` this element's type reads (stage v0.21+). */
+  noAction?: boolean;
 }
 
 /** One `[BGCtrl <n>]` block: a timed effect on the BG elements its `ctrlIds` name. */
