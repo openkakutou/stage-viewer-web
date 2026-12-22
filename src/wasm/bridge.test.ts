@@ -83,6 +83,11 @@ describe("loadStage", () => {
       scaleDeltaY: 0,
       xScaleTop: 1,
       xScaleBottom: 1,
+      window: null,
+      windowDeltaX: 0,
+      windowDeltaY: 0,
+      yScaleStart: null,
+      yScaleDelta: 0,
       // A parallax element reads spriteno, not actionno.
       noSprite: false,
       noAction: true,
