@@ -58,6 +58,7 @@ import {
 // layer failing rather than a selection).
 import { drawBlendedSprite } from "./blend-draw.ts";
 import {
+  type ModelPreviewControl,
   type ModelPreviewOptions,
   renderModelPreview as defaultRenderModelPreview,
 } from "./model-preview.ts";
@@ -182,6 +183,8 @@ export function renderBackgroundPreview(
   // on that exact element), which would otherwise leak its renderer/
   // ResizeObserver/pending frame against a now-detached canvas.
   let modelLayerElement: HTMLElement | null = null;
+  // What the mounted 3D layer lets this preview do to it (play, reset, view).
+  let modelControl: ModelPreviewControl | undefined;
   // Live locale switching (backlog item 008): every render path below
   // registers here whatever it needs re-translated in place on a locale
   // change, then a single `onLocaleChange` subscription (set up once, at
@@ -200,7 +203,7 @@ export function renderBackgroundPreview(
     modelLayer.className = "background-preview__model-layer";
     container.prepend(modelLayer);
     modelLayerElement = modelLayer;
-    renderModelPreviewFn(
+    modelControl = renderModelPreviewFn(
       modelLayer,
       loadedStage,
       modelAssets,
@@ -252,12 +255,15 @@ export function renderBackgroundPreview(
     // A model-based stage can legitimately have zero 2D BG elements — the
     // 3D model *is* the background. Skip straight to the 3D-only layer,
     // none of the 2D list/canvas/playback machinery below applies.
+    // The game looks at a model through its 320 by 240 view, whatever the
+    // stage's localcoord (model-camera.ts places the model for that view).
     const stack = document.createElement("div");
     stack.className = "background-preview__stack";
-    stack.style.aspectRatio = `${localCoordSize.width} / ${localCoordSize.height}`;
-    root.appendChild(stack);
+    stack.style.aspectRatio = `${GAME_VIEW.width} / ${GAME_VIEW.height}`;
     mountModelLayer(stack);
     appendModeBadge(stack);
+    const modelControls = buildModelControls(modelControl, localeRefreshers);
+    root.append(stack, modelControls);
     const unsubscribeLocale = onLocaleChange(() => {
       for (const refresh of localeRefreshers) refresh();
     });
@@ -574,6 +580,7 @@ export function renderBackgroundPreview(
   });
   playPauseButton.addEventListener("click", () => {
     isPlaying = !isPlaying;
+    modelControl?.setPlaying(isPlaying);
     playPauseButton.textContent = playPauseLabel();
     if (isPlaying) {
       // Reset so a resume never counts the paused wall-clock gap as elapsed
@@ -594,6 +601,7 @@ export function renderBackgroundPreview(
   });
   resetButton.addEventListener("click", () => {
     playbackState = INITIAL_PLAYBACK_STATE;
+    modelControl?.reset();
     // The next tick while playing measures its delta from the reset, not
     // from the frame drawn before it.
     lastFrameTimestamp = null;
@@ -744,6 +752,64 @@ export function renderBackgroundPreview(
       // instead of leaving the screen stuck on "Decoding sprites…" forever.
       finish(null, []);
     });
+}
+
+/**
+ * The controls of a model-only stage: play and reset the animations, and the
+ * same overview / game window choice as a 2D stage (item 014), the game window
+ * being what the game's camera shows at the round start.
+ */
+function buildModelControls(
+  control: ModelPreviewControl | undefined,
+  localeRefreshers: Array<() => void>,
+): HTMLElement {
+  let playing = false;
+  const controls = document.createElement("wuik-toolbar");
+  controls.className = "background-preview__controls";
+
+  const playPause = document.createElement("wuik-button");
+  playPause.setAttribute("variant", "secondary");
+  const playPauseLabel = () =>
+    playing ? t("background.pause", "Pause") : t("background.play", "Play");
+  playPause.textContent = playPauseLabel();
+  playPause.addEventListener("click", () => {
+    playing = !playing;
+    playPause.textContent = playPauseLabel();
+    control?.setPlaying(playing);
+  });
+
+  const reset = document.createElement("wuik-button");
+  reset.setAttribute("variant", "secondary");
+  reset.textContent = t("background.reset", "Reset");
+  reset.addEventListener("click", () => control?.reset());
+
+  const group = document.createElement("wuik-radio-group");
+  group.setAttribute("value", "game-window");
+  group.setAttribute("label", t("background.viewModeLabel", "View"));
+  const overview = document.createElement("wuik-radio-option");
+  overview.setAttribute("value", "overview");
+  overview.textContent = t("background.viewModeOverview", "Overview");
+  const gameWindow = document.createElement("wuik-radio-option");
+  gameWindow.setAttribute("value", "game-window");
+  gameWindow.textContent = t("background.viewModeGameWindow", "Game window");
+  group.append(overview, gameWindow);
+  group.addEventListener("wuik-change", (event) => {
+    const next = (event as CustomEvent<{ value: string }>).detail.value;
+    if (next === "overview" || next === "game-window") {
+      control?.setViewMode(next);
+    }
+  });
+
+  localeRefreshers.push(() => {
+    playPause.textContent = playPauseLabel();
+    reset.textContent = t("background.reset", "Reset");
+    group.setAttribute("label", t("background.viewModeLabel", "View"));
+    overview.textContent = t("background.viewModeOverview", "Overview");
+    gameWindow.textContent = t("background.viewModeGameWindow", "Game window");
+  });
+
+  controls.append(playPause, reset, group);
+  return controls;
 }
 
 function buildList(

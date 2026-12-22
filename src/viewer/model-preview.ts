@@ -1,9 +1,10 @@
-// Backlog item 006: renders an Ikemen GO 3D model-based stage's glTF model,
-// lit by its `.hdr` environment (image-based lighting), inside `web-ui-kit`'s
-// `<wuik-viewport-3d>` orbit/pan/zoom camera control. That control owns only
-// camera *math* (see its own repo's .vibe/decisions/010) — every actual
-// three.js scene/renderer/loader concern below is this module's own job.
-// See .vibe/decisions/005-3d-model-preview-design.md for the full design.
+// Renders an Ikemen GO 3D model-based stage's glTF model the way the game does
+// (backlog items 006 and 023): through the game's own camera (model-camera.ts,
+// from the stage's fields), unlit when the stage has neither light nor
+// environment, lit by its `.hdr` environment otherwise, with the model's node
+// animations played (model-stage-scene.ts). Every three.js
+// scene/renderer/loader concern below is this module's own job.
+// See .vibe/decisions/005-3d-model-preview-design.md and 012 for the design.
 //
 // `three` and its loaders are only ever dynamically imported from inside
 // this file's default option functions, and those are only ever called
@@ -11,35 +12,45 @@
 // case) never pays the cost of downloading or evaluating this module's
 // heaviest dependency at all.
 import type * as THREE from "three";
+import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import type { StageData } from "../wasm/types.ts";
-import { resolveCameraParams, resolveModelTransform } from "./model-camera.ts";
+import { gameWindowCamera, overviewCamera } from "./background-camera.ts";
+import {
+  stageCameraMatrix,
+  stageCameraOf,
+  stageViewOf,
+} from "./model-camera.ts";
+import {
+  type GltfParserLike,
+  type PreparedStageModel,
+  type StageModelSource,
+  prepareStageModel,
+  readStageModelSource,
+} from "./model-stage-scene.ts";
 
-/** The minimal shape this module needs from a loaded glTF result — deliberately
- * never reads `animations`: no skeletal/armature animation is ever played,
- * matching Ikemen GO's own current limitation (see the backlog item's own
- * acceptance criteria). Kept narrower than three.js's own `GLTF` type,
- * which also carries cameras/userData/etc. this module never touches. */
+/** Ikemen GO steps a model 60 times a second. */
+const TICKS_PER_SECOND = 60;
+/** A frame after a long gap (a background tab) advances at most this much, as the 2D preview's playback does. */
+const MAX_FRAME_MS = 100;
+
+/** The minimal shape this module needs from a loaded glTF result: the scene
+ * to draw and, for a real glTF, what the unlit drawing and the animations read
+ * (a test double without it is drawn as it is, standing still). */
 export interface LoadedModel {
   readonly scene: THREE.Object3D;
+  readonly source?: StageModelSource;
 }
 
-/** The camera snapshot shape `<wuik-viewport-3d>` exposes via `getCamera()`
- * and its `wuik-viewport3d-change` event — duck-typed locally since only
- * the component's class, not this data shape, is part of `web-ui-kit`'s
- * public export surface (see that repo's `src/canvas3d/index.ts`). */
-export interface CameraSnapshotLike {
-  readonly position: {
-    readonly x: number;
-    readonly y: number;
-    readonly z: number;
-  };
-  readonly target: {
-    readonly x: number;
-    readonly y: number;
-    readonly z: number;
-  };
+/** What a caller can do to a mounted preview. */
+export interface ModelPreviewControl {
+  /** Plays the animations, 60 steps a second, or stops them. */
+  setPlaying(playing: boolean): void;
+  /** The animations back to their first step and the camera back to where it opened. */
+  reset(): void;
+  /** Where the camera looks from: what the game's camera shows at the round start, or everything it can reach. */
+  setViewMode(mode: "overview" | "game-window"): void;
 }
 
 export interface ModelPreviewOptions {
@@ -84,14 +95,18 @@ async function defaultLoadGLTF(bytes: Uint8Array): Promise<LoadedModel> {
   );
   const loader = new GLTFLoader();
   const buffer = toArrayBuffer(bytes);
-  return new Promise((resolve, reject) => {
-    loader.parse(
-      buffer,
-      "",
-      (gltf) => resolve({ scene: gltf.scene }),
-      (err) => reject(err instanceof Error ? err : new Error(String(err))),
+  const gltf = await new Promise<GLTF>((resolve, reject) => {
+    loader.parse(buffer, "", resolve, (err) =>
+      reject(err instanceof Error ? err : new Error(String(err))),
     );
   });
+  // Ikemen GO ignores the file's default scene: scene 0 is the one it draws.
+  const scenes = gltf.scenes.length > 0 ? gltf.scenes : [gltf.scene];
+  const source = await readStageModelSource(
+    gltf.parser as unknown as GltfParserLike,
+    scenes,
+  );
+  return { scene: scenes[0] ?? gltf.scene, source };
 }
 
 async function defaultLoadEnvironment(
@@ -126,19 +141,6 @@ async function defaultLoadEnvironment(
   } catch {
     return null;
   }
-}
-
-/** Reads `<wuik-viewport-3d>`'s current camera via its real `getCamera()` method
- * if the real, registered custom element is present — a plain `HTMLElement`
- * (this project's test environment never registers `@openkakutou/web-ui-kit`'s
- * custom elements) has no such method, so this is a safe no-op there; the
- * real behavior is verified by a real-browser runtime pass instead, same
- * convention as `background-preview.ts`'s own `resetViewportToFit`. */
-function readCameraSnapshot(viewport: HTMLElement): CameraSnapshotLike | null {
-  const getCamera = (
-    viewport as unknown as { getCamera?: () => CameraSnapshotLike }
-  ).getCamera;
-  return typeof getCamera === "function" ? getCamera.call(viewport) : null;
 }
 
 function describeAssetFailure(
@@ -234,7 +236,7 @@ export function renderModelPreview(
   stage: StageData | null,
   modelAssets: ModelAssetsResolution,
   options: ModelPreviewOptions = {},
-): void {
+): ModelPreviewControl | undefined {
   stopByRoot.get(root)?.();
   stopByRoot.delete(root);
 
@@ -287,7 +289,7 @@ export function renderModelPreview(
     options.ResizeObserverCtor ??
     (typeof ResizeObserver !== "undefined" ? ResizeObserver : undefined);
 
-  const viewport = document.createElement("wuik-viewport-3d");
+  const viewport = document.createElement("div");
   viewport.className = "model-preview__viewport";
   const canvas = document.createElement("canvas");
   canvas.className = "model-preview__canvas";
@@ -300,11 +302,23 @@ export function renderModelPreview(
   loadingText = loadingBanner.text;
   root.appendChild(loadingBanner.banner);
 
+  const loadedStage = stage;
+  const view = stageViewOf(loadedStage);
+  // The camera moves like the 2D preview's: the game's own at the round start
+  // or the overview, panned sideways by dragging (never beyond the camera's
+  // bounds in the game's view).
+  let viewMode: "overview" | "game-window" = "game-window";
+  let panX = 0;
+  let playing = false;
+  let lastFrameTime: number | null = null;
+  let pendingTicks = 0;
+
   let disposed = false;
   let rafHandle: number | null = null;
   let renderer: THREE.WebGLRenderer | null = null;
-  let camera: THREE.PerspectiveCamera | null = null;
+  let camera: THREE.Camera | null = null;
   let scene: THREE.Scene | null = null;
+  let prepared: PreparedStageModel | null = null;
   let resizeObserver: ResizeObserver | null = null;
 
   stopByRoot.set(root, () => {
@@ -315,17 +329,58 @@ export function renderModelPreview(
     unsubscribeLocale();
   });
 
+  function panLimits(): [number, number] {
+    const bounds = loadedStage.cameraBounds;
+    const startX = loadedStage.bgDef.cameraStartX ?? 0;
+    const local = 320 / view.localWidth;
+    const a = (bounds.left - startX) * local;
+    const b = (bounds.right - startX) * local;
+    return [Math.min(a, b), Math.max(a, b)];
+  }
+
+  /** Points the camera at where the game's camera (or the overview) looks from. */
+  function placeCamera(): void {
+    if (!camera) return;
+    const bgCamera =
+      viewMode === "game-window"
+        ? gameWindowCamera(loadedStage.bgDef, panX)
+        : overviewCamera(loadedStage, panX);
+    const matrix = stageCameraMatrix(view, stageCameraOf(bgCamera));
+    camera.projectionMatrix.fromArray(matrix);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  }
+
   function requestRender(): void {
     if (rafHandle !== null || !renderer || !camera || !scene) return;
     const activeRenderer = renderer;
     const activeCamera = camera;
     const activeScene = scene;
-    rafHandle = requestAnimationFrameFn(() => {
+    rafHandle = requestAnimationFrameFn((timestamp) => {
       rafHandle = null;
       if (disposed) return;
+      advanceAnimations(timestamp);
+      placeCamera();
       applySurfaceColor(activeRenderer, canvas);
       activeRenderer.render(activeScene, activeCamera);
+      if (playing) requestRender();
     });
+  }
+
+  // Time-based, never one step per frame: the same rule as the 2D preview's
+  // playback clock (decision 004), so the speed is right at any refresh rate.
+  function advanceAnimations(timestamp: number): void {
+    if (!playing || !prepared) {
+      lastFrameTime = null;
+      return;
+    }
+    const elapsed = lastFrameTime === null ? 0 : timestamp - lastFrameTime;
+    lastFrameTime = timestamp;
+    pendingTicks +=
+      (Math.min(Math.max(elapsed, 0), MAX_FRAME_MS) / 1000) * TICKS_PER_SECOND;
+    while (pendingTicks >= 1) {
+      prepared.step();
+      pendingTicks -= 1;
+    }
   }
 
   function applySurfaceColor(
@@ -350,6 +405,47 @@ export function renderModelPreview(
       // clear color stays in effect rather than throwing mid-render.
     }
   }
+
+  const control: ModelPreviewControl = {
+    setPlaying(next) {
+      playing = next;
+      lastFrameTime = null;
+      requestRender();
+    },
+    reset() {
+      panX = 0;
+      pendingTicks = 0;
+      prepared?.reset();
+      requestRender();
+    },
+    setViewMode(mode) {
+      viewMode = mode;
+      requestRender();
+    },
+  };
+
+  let dragFrom: number | null = null;
+  viewport.addEventListener("pointerdown", (event) => {
+    dragFrom = event.clientX;
+    viewport.setPointerCapture?.(event.pointerId);
+  });
+  viewport.addEventListener("pointermove", (event) => {
+    if (dragFrom === null) return;
+    const width = canvas.clientWidth || 1;
+    // Dragging right moves the camera left, in view pixels.
+    panX -= ((event.clientX - dragFrom) * 320) / width;
+    dragFrom = event.clientX;
+    if (viewMode === "game-window") {
+      const [low, high] = panLimits();
+      panX = Math.min(Math.max(panX, low), high);
+    }
+    requestRender();
+  });
+  const endDrag = () => {
+    dragFrom = null;
+  };
+  viewport.addEventListener("pointerup", endDrag);
+  viewport.addEventListener("pointercancel", endDrag);
 
   (async () => {
     const [rendererOutcome, gltfOutcome] = await Promise.allSettled([
@@ -391,46 +487,27 @@ export function renderModelPreview(
     }
     const model = gltfOutcome.value;
 
-    const transform = resolveModelTransform(stage.model);
-    model.scene.position.set(...transform.position);
-    model.scene.scale.set(...transform.scale);
-
     const THREE_ = await import("three");
     if (disposed) return;
 
     scene = new THREE_.Scene();
     scene.add(model.scene);
+    // The camera's matrix is the whole projection (it holds the model's
+    // offset and scale), so three.js's own camera is only a holder for it.
+    camera = new THREE_.Camera();
+    placeCamera();
 
-    const camParams = resolveCameraParams(stage.bgDef);
-    const width = canvas.clientWidth || 1;
-    const height = canvas.clientHeight || 1;
-    camera = new THREE_.PerspectiveCamera(
-      camParams.fov,
-      width / height,
-      camParams.near,
-      camParams.far,
-    );
-
+    let environment: THREE.Texture | null = null;
     if (modelAssets.environmentBytes !== null) {
-      const env = await Promise.resolve(
+      environment = await Promise.resolve(
         loadEnvironmentFn(renderer, modelAssets.environmentBytes),
       );
       if (disposed) return;
-      if (env) scene.environment = env;
+      if (environment) scene.environment = environment;
     }
 
-    const initialSnapshot = readCameraSnapshot(viewport);
-    if (initialSnapshot) {
-      camera.position.set(
-        initialSnapshot.position.x,
-        initialSnapshot.position.y,
-        initialSnapshot.position.z,
-      );
-      camera.lookAt(
-        initialSnapshot.target.x,
-        initialSnapshot.target.y,
-        initialSnapshot.target.z,
-      );
+    if (model.source) {
+      prepared = prepareStageModel(THREE_, model.source, environment !== null);
     }
 
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
@@ -444,18 +521,6 @@ export function renderModelPreview(
     applySurfaceColor(renderer, canvas);
     renderer.render(scene, camera);
 
-    viewport.addEventListener("wuik-viewport3d-change", (event) => {
-      if (!camera) return;
-      const detail = (event as CustomEvent<CameraSnapshotLike>).detail;
-      camera.position.set(
-        detail.position.x,
-        detail.position.y,
-        detail.position.z,
-      );
-      camera.lookAt(detail.target.x, detail.target.y, detail.target.z);
-      requestRender();
-    });
-
     renderer.domElement.addEventListener("webglcontextrestored", () => {
       requestRender();
     });
@@ -463,17 +528,17 @@ export function renderModelPreview(
     if (ResizeObserverCtor) {
       resizeObserver = new ResizeObserverCtor((entries) => {
         const entry = entries[0];
-        if (!entry || !renderer || !camera) return;
+        if (!entry || !renderer) return;
         const box = entry.contentBoxSize?.[0];
         const w = box?.inlineSize ?? 0;
         const h = box?.blockSize ?? 0;
         if (w <= 0 || h <= 0) return; // guards a 0×0 first observation before layout
         renderer.setSize(w, h, false);
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
         requestRender();
       });
       resizeObserver.observe(viewport);
     }
   })();
+
+  return control;
 }

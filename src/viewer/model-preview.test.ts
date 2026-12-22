@@ -1,3 +1,4 @@
+import { Object3D } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
@@ -111,6 +112,18 @@ function successAssets(
   };
 }
 
+/** Where the model point (x, 0, 0) lands in the 320x240 view, through the camera of the last render. */
+function originPixel(
+  renderer: { render: { mock: { calls: unknown[][] } } },
+  x: number,
+): number {
+  const camera = renderer.render.mock.calls.at(-1)?.[1] as {
+    projectionMatrix: { elements: number[] };
+  };
+  const m = camera.projectionMatrix.elements;
+  return 160 + (160 * (m[0] * x + m[12])) / (m[3] * x + m[15]);
+}
+
 describe("renderModelPreview — no 3D content", () => {
   it("renders nothing for a null stage", () => {
     const root = document.createElement("div");
@@ -194,7 +207,7 @@ describe("renderModelPreview — asset resolution failures", () => {
 });
 
 describe("renderModelPreview — success path", () => {
-  it("mounts a wuik-viewport-3d with a canvas and constructs a renderer from it", () => {
+  it("mounts a viewport with a canvas and constructs a renderer from it", () => {
     const root = document.createElement("div");
     const renderer = fakeRenderer();
     const createRenderer = vi.fn().mockReturnValue(renderer);
@@ -207,7 +220,7 @@ describe("renderModelPreview — success path", () => {
       { createRenderer, loadGLTF },
     );
 
-    const viewport = root.querySelector("wuik-viewport-3d");
+    const viewport = root.querySelector(".model-preview__viewport");
     expect(viewport).not.toBeNull();
     const canvas = viewport?.querySelector("canvas");
     expect(canvas).not.toBeNull();
@@ -295,35 +308,36 @@ describe("renderModelPreview — success path", () => {
     });
   });
 
-  it("positions and scales the loaded model per the stage's [Model] offset/scale", async () => {
+  it("looks at the model through the game's camera, which holds the [Model] offset and scale", async () => {
     const root = document.createElement("div");
     const renderer = fakeRenderer();
     const createRenderer = vi.fn().mockReturnValue(renderer);
-    const sceneChild = { position: { set: vi.fn() }, scale: { set: vi.fn() } };
     const loadGLTF = vi
       .fn()
       // biome-ignore lint/suspicious/noExplicitAny: minimal test double
-      .mockResolvedValue({ scene: sceneChild, animations: [] } as any);
+      .mockResolvedValue({ scene: new Object3D() } as any);
 
     renderModelPreview(
       root,
       stage({
+        bgDef: bgDef({ fov: 90, near: 1, far: 100, resolvedZOffset: 120 }),
         model: model({
-          offsetX: 1,
-          offsetY: 2,
-          offsetZ: 3,
-          scaleX: 4,
-          scaleY: 5,
-          scaleZ: 6,
+          offsetX: 0.5,
+          offsetZ: -1,
+          scaleX: 2,
+          scaleY: 2,
+          scaleZ: 2,
         }),
       }),
       successAssets(),
       { createRenderer, loadGLTF },
     );
     await vi.waitFor(() => {
-      expect(sceneChild.position.set).toHaveBeenCalledWith(1, 2, 3);
+      expect(renderer.render).toHaveBeenCalled();
     });
-    expect(sceneChild.scale.set).toHaveBeenCalledWith(4, 5, 6);
+
+    // X = 2 * 0.5 + 0.5 = 1.5 at depth -1: 160 + 160 * (3/4) * 1.5 = 340 pixels.
+    expect(originPixel(renderer, 0.5)).toBeCloseTo(340, 3);
   });
 
   it("loads and applies the environment texture when .hdr bytes were resolved", async () => {
@@ -353,15 +367,14 @@ describe("renderModelPreview — success path", () => {
     });
   });
 
-  it("re-renders when the viewport-3d dispatches a camera-change event, coalesced through requestAnimationFrame", async () => {
+  it("pans the camera when the viewport is dragged, coalescing the render through requestAnimationFrame", async () => {
     const root = document.createElement("div");
     const renderer = fakeRenderer();
     const createRenderer = vi.fn().mockReturnValue(renderer);
-    const sceneChild = { position: { set: vi.fn() }, scale: { set: vi.fn() } };
     const loadGLTF = vi
       .fn()
       // biome-ignore lint/suspicious/noExplicitAny: minimal test double
-      .mockResolvedValue({ scene: sceneChild, animations: [] } as any);
+      .mockResolvedValue({ scene: new Object3D() } as any);
     const rafState: { callback: FrameRequestCallback | null } = {
       callback: null,
     };
@@ -371,30 +384,78 @@ describe("renderModelPreview — success path", () => {
     });
     const cancelAnimationFrame = vi.fn();
 
-    renderModelPreview(root, stage(), successAssets(), {
-      createRenderer,
-      loadGLTF,
-      requestAnimationFrame,
-      cancelAnimationFrame,
-    });
+    renderModelPreview(
+      root,
+      stage({
+        bgDef: bgDef({ fov: 90, near: 1, far: 100, resolvedZOffset: 120 }),
+        model: model({ offsetZ: -1 }),
+        cameraBounds: { left: -1000, right: 1000, high: 0, low: 0 },
+      }),
+      successAssets(),
+      { createRenderer, loadGLTF, requestAnimationFrame, cancelAnimationFrame },
+    );
     await vi.waitFor(() => {
       expect(renderer.render).toHaveBeenCalled();
     });
     renderer.render.mockClear();
 
-    const viewport = root.querySelector("wuik-viewport-3d") as HTMLElement;
-    viewport.dispatchEvent(
-      new CustomEvent("wuik-viewport3d-change", {
-        detail: {
-          position: { x: 1, y: 2, z: 3 },
-          target: { x: 0, y: 0, z: 0 },
-        },
-      }),
-    );
+    const viewport = root.querySelector(
+      ".model-preview__viewport",
+    ) as HTMLElement;
+    const canvas = viewport.querySelector("canvas") as HTMLCanvasElement;
+    Object.defineProperty(canvas, "clientWidth", { value: 320 });
+    viewport.dispatchEvent(new MouseEvent("pointerdown", { clientX: 100 }));
+    viewport.dispatchEvent(new MouseEvent("pointermove", { clientX: 110 }));
 
-    expect(requestAnimationFrame).toHaveBeenCalled();
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
     rafState.callback?.(0);
     expect(renderer.render).toHaveBeenCalledTimes(1);
+    // Dragging 10 pixels right moves the camera 10 left, so the origin lands 10 right of the centre.
+    expect(originPixel(renderer, 0)).toBeCloseTo(170, 3);
+  });
+
+  it("keeps the camera inside the stage's bounds in the game window", async () => {
+    const root = document.createElement("div");
+    const renderer = fakeRenderer();
+    const loadGLTF = vi
+      .fn()
+      // biome-ignore lint/suspicious/noExplicitAny: minimal test double
+      .mockResolvedValue({ scene: new Object3D() } as any);
+    const rafState: { callback: FrameRequestCallback | null } = {
+      callback: null,
+    };
+    renderModelPreview(
+      root,
+      stage({
+        bgDef: bgDef({ fov: 90, near: 1, far: 100, resolvedZOffset: 120 }),
+        model: model({ offsetZ: -1 }),
+        cameraBounds: { left: -5, right: 5, high: 0, low: 0 },
+      }),
+      successAssets(),
+      {
+        createRenderer: vi.fn().mockReturnValue(renderer),
+        loadGLTF,
+        requestAnimationFrame: (cb) => {
+          rafState.callback = cb;
+          return 1;
+        },
+        cancelAnimationFrame: vi.fn(),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(renderer.render).toHaveBeenCalled();
+    });
+    const viewport = root.querySelector(
+      ".model-preview__viewport",
+    ) as HTMLElement;
+    const canvas = viewport.querySelector("canvas") as HTMLCanvasElement;
+    Object.defineProperty(canvas, "clientWidth", { value: 320 });
+    viewport.dispatchEvent(new MouseEvent("pointerdown", { clientX: 0 }));
+    viewport.dispatchEvent(new MouseEvent("pointermove", { clientX: 100 }));
+    rafState.callback?.(0);
+
+    // The bounds are -5..5: the camera stops at -5, the origin 5 pixels right.
+    expect(originPixel(renderer, 0)).toBeCloseTo(165, 3);
   });
 
   it("keeps the renderer and camera in sync with the host's resized CSS size", async () => {
