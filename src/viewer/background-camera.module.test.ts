@@ -8,9 +8,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  closeStage,
+  drawStage,
   loadStage,
-  placeBGElements,
+  openStage,
   resetWasmBridgeForTests,
+  setStageSprites,
 } from "../wasm/bridge.ts";
 import type { WasmBridgeOptions } from "../wasm/bridge.ts";
 import type { BGCamera } from "../wasm/types.ts";
@@ -41,14 +44,13 @@ beforeEach(() => {
 // A sprite whose axis is its bottom-left corner: the layer's bottom edge is
 // the screen y of its start.
 const SPRITE = {
+  group: 0,
+  image: 0,
   width: 10,
   height: 10,
   axisX: 0,
   axisY: 10,
-  offsetX: 0,
-  offsetY: 0,
-  flipH: false,
-  flipV: false,
+  palette: 0,
 };
 
 function defText(stageInfo: string[], camera: string[]): string {
@@ -139,17 +141,22 @@ describe("overviewCamera, against the module's placement", () => {
         zoom: game.zoom,
       };
 
+      const opened = await openStage(stage, testOptions);
+      if (!opened.ok) throw new Error(opened.error);
+      const handle = opened.handle;
+      const table = await setStageSprites(handle, [SPRITE], testOptions);
+      if (!table.ok) throw new Error(table.error);
+
       async function bottoms(camera: BGCamera): Promise<[number, number]> {
-        const placed = await placeBGElements(
-          stage,
+        const drawn = await drawStage(
+          handle,
           0,
           camera,
           GAME_VIEW,
-          [SPRITE, SPRITE],
           testOptions,
         );
-        if (!placed.ok) throw new Error(placed.error);
-        const [near, far] = placed.placements;
+        if (!drawn.ok) throw new Error(drawn.error);
+        const [near, far] = drawn.layers.map((layer) => layer.placement);
         if (!near || !far) throw new Error("no placement");
         return [near.y + near.height, far.y + far.height];
       }
@@ -163,6 +170,8 @@ describe("overviewCamera, against the module's placement", () => {
         overviewCamera(stage, 0),
       );
       const overviewSlope = (overviewFar - overviewNear) / 100;
+
+      await closeStage(handle, testOptions);
 
       expect(overviewNear + overviewSlope * start).toBeCloseTo(
         GAME_VIEW.height,

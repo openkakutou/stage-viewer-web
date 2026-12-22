@@ -82,12 +82,11 @@ flowchart LR
   empty or not — see
   `.vibe/decisions/002-stage-boundaries-shown-unconditionally-with-dimension-note.md`.
   `background-composition.ts` (backlog items 004–005, 024) is pure
-  composition logic — draw order, which sprite each element shows, sprite
-  request collection, the time-based playback clock, animation frame
-  classification and the draw plan built from the module's placements — with
-  no DOM/canvas/WASM involved, so it's fully unit-testable on its own. It does
-  not decide where a layer goes: the `stage` module does (`placeBGElements`,
-  backlog item 024); see "Background preview composition" and "Animated BG
+  composition logic — sprite request collection, the time-based playback
+  clock and the draw plan built from the module's layers — with no
+  DOM/canvas/WASM involved, so it's fully unit-testable on its own. It does
+  not decide what is drawn nor where: the `stage` module does (`drawStage`,
+  backlog items 024 and 026); see "Background preview composition" and "Animated BG
   playback" below. `background-camera.ts` (item 024) is the pure choice of
   the camera the module is given. `blend-draw.ts` paints one placement on the
   canvas (tiles, mirror, trapezoid, blend). `background-preview.ts` is the
@@ -167,22 +166,22 @@ rather than silently picking one.
 
 ## Background preview composition
 
-Where each layer is drawn is decided by the `stage` module, not here
-(backlog item 024): `placeBGElements` takes the stage, the tick, a camera, the
-game's 320 by 240 view and the sprite each element shows (its size and axis
-from the sheet, and for an animated element its frame's offset and flips), and
-returns for every element, in view pixels, the quad of one copy (a trapezoid for
-a parallax layer), its tiles and its clip rectangle, as Ikemen GO draws it (see
-`stage`'s `docs/api.md`). It already applies `localcoord`, `hires`, `xscale`/
-`yscale`, `zoomdelta`, the parallax slope, the ground and the zoom; none of
-that is read in TypeScript any more. `background-composition.ts`
-(`spriteInfoByElement`) only chooses which sprite each element shows, and
-`buildDrawPlan` turns the answer into draw commands in canvas pixels, back to
-front by a stable sort on `layerNo` (0 behind, 1 in front, file order within a
-layer); an element the module does not draw (hidden or disabled by a
-controller, no sprite, a window off the view) gets no command. A reference
-that does not resolve in the sheet is a 32 by 32 placeholder, placed by the
-module like a sprite of that size.
+What is drawn, and where, is decided by the `stage` module, not here (backlog
+items 024 and 026): `drawStage` takes the tick, a camera and the game's 320 by
+240 view, and returns the layers to draw, back to front (a stable sort on
+`layerno`, file order within a layer), each with the sprite it shows (`group`,
+`image`: the animation frame, the controllers' `anim` switch and a blank frame
+all decided in the module), where it is drawn in view pixels (the quad of one
+copy, a trapezoid for a parallax layer, its tiles and its clip rectangle, as
+Ikemen GO draws it, see `stage`'s `docs/api.md`) and its blend. A layer that
+draws nothing is left out: hidden or disabled by a controller, a blank sprite,
+an anim element whose action the stage lacks (as in the game), a window off the
+view. A layer whose sprite is not in the sheet comes back a `placeholder`, which
+`buildDrawPlan` draws as a box at its place. `background-composition.ts`
+(`buildDrawPlan`) only turns the answer into draw commands in canvas pixels,
+taking the decoded pixels of each sprite by its key. None of the rules
+(`localcoord`, `hires`, `xscale`/`yscale`, `zoomdelta`, the parallax slope, the
+ground, the zoom, the frame, the blend) is read in TypeScript.
 
 `background-camera.ts` chooses the camera, in the module's units (`Pos[0]`,
 `Pos[1]` with the height already times the zoom, and the zoom):
@@ -229,38 +228,30 @@ differ, cut to the clip rectangle, with the layer's blend. A `.def` whose
 ## Animated BG playback
 
 The camera is panned by a simulated amount (`CAMERA_PAN_SPEED_PX_PER_TICK`)
-and the module is asked for the placements at each tick, not computed here. The
+and the module is asked for the drawing at each tick, not computed here. The
 playback clock (`PlaybackState`/`advancePlayback`) advances from real elapsed
 time, not "one rendered frame = one tick", clamped to a maximum per-step delta
 so a backgrounded/throttled tab resuming can't make playback jump ahead.
 
-The stage is given to the module once (`openStage`, backlog item 025), at the
-first placement, and placed by handle (`placeBGElementsOf`, sprites as an
-`Int32Array`): sending the whole stage at every tick cost 18 ms a call on
-Otherworldly Forest and 43 ms on EXShadowPokemonGym, where a tick lasts 16.7 ms.
-The preview frees the handle (`closeStage`) when it ends, when another stage
-replaces it and when the module was still opening the stage at that moment.
-The module keeps the controllers played up to the last tick placed, so playing
-costs one tick of simulation a frame and a tick back (Reset) starts again from
-tick 0 inside the module. The animation frames follow the `animElapsed` the
-module gives with the controllers' state; the state is asked for (in windows of
-60 ticks, `resolveBGCtrlState`) only for a stage with a controller that
-switches an animation or enables an element, since the others (visible,
-position, speed, sine) are applied by the module when it places the layers.
+The playing loop makes one module call a tick (backlog item 026). The stage is
+given to the module once (`openStage`, item 025), at the first drawing, with
+the sheet's table of sprites (`setStageSprites`: group, image, size and axis of
+each), and a tick is then one `drawStage` call: the module plays the
+controllers up to the tick (a tick back, as Reset, starts again from tick 0
+inside the module), chooses the frame of each animated layer, resolves its blend
+and places it. Before item 025 the stage was sent whole at every tick (18 ms a
+call on Otherworldly Forest, 43 ms on EXShadowPokemonGym), and before item 026
+a tick also cost a call for the controllers, one for the animation frames and
+one for the blends. The preview frees the handle (`closeStage`) when it ends,
+when another stage replaces it, when the module was still opening the stage at
+that moment and when the sheet's table cannot be given.
 
-An `"anim"` element's current frame is resolved once per tick via a
-single batched call to the `stage` WASM module's own
-`resolveAnimationFrames` (mirroring `resolveSprites`'s batching), then
-classified (`classifyAnimationElements`) into one of four states:
-`"no-animation"` (its action number has no matching `[Begin Action N]`
-block) and `"unresolved-sprite"` (the resolved sprite index doesn't exist
-in the sheet) both render the same placeholder tile a broken
-`"normal"`/`"parallax"` reference gets, plus a distinct row label
-naming which; `"blank"` — `stage`'s own "nothing to draw this frame"
-sentinel for a legitimately empty animation — draws nothing and shows no
-label, since it isn't an error; `"resolved"` draws the sprite normally.
-See `.vibe/decisions/004-animated-bg-playback-design.md` for the full
-reasoning behind this split and the playback clock's time-based design.
+A row of the element list shows a status: an `"anim"` element is flagged when
+the module drew its sprite as a placeholder ("resolved sprite is out of range")
+or when it draws nothing and the stage has no animation block for its action
+("no matching animation block"); any other element when the sheet lacks its
+sprite. See `.vibe/decisions/004-animated-bg-playback-design.md` for the
+reasoning behind the playback clock's time-based design.
 
 ## 3D model-based stage preview
 

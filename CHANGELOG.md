@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Playing a stage is faster: the stage is given to the `stage` module once instead of at every tick (the layers of Otherworldly Forest are placed in about 1.5 ms instead of 18 ms, those of EXShadowPokemonGym in 1.6 ms instead of 43 ms, and Pokemon Gym no longer stops for over a second when playback passes a second boundary). Uses stage v0.29.0.
+- Playing a stage is faster: a tick is one call to the `stage` module, which now chooses each layer's sprite, animation frame and transparency itself, instead of the stage being sent at every tick and four calls a tick (EXShadowPokemonGym plays at about 59 images a second instead of 10, Otherworldly Forest's drawing is limited by the canvas, 4 images a second, as before). A layer that shows an animation the stage does not define is no longer drawn as a box: it shows nothing, as in the game. Uses stage v0.30.0.
 
 ### Fixed
 

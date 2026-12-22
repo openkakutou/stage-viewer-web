@@ -14,15 +14,10 @@
 // its `{..., error}` object (stage backlog 042): every wrapper below turns
 // that into its usual typed error result rather than a TypeError.
 import type {
-  BGAnimation,
-  BGBlend,
   BGCamera,
-  BGCtrlState,
-  BGElement,
-  BGPlacement,
-  BGSpriteInfo,
   BGView,
-  ResolvedFrame,
+  DrawnLayer,
+  Sprite,
   SpriteGroup,
   StageData,
   StageResult,
@@ -43,59 +38,20 @@ interface RawLoadResult {
   error: string | null;
 }
 
-/** One `{ animation, elapsedTicks }` request to `OpenKakutouStage.resolveAnimationFrames`. */
-export interface AnimationFrameRequest {
-  /** `null` (no matching `[Begin Action N]` block, or none requested) resolves to the blank sentinel. */
-  animation: BGAnimation | null;
-  elapsedTicks: number;
-}
-
-/** The `{sprites, error}` shape returned synchronously by `OpenKakutouStage.resolveAnimationFrames`. */
-interface RawResolveAnimationFramesResult {
-  sprites: ResolvedFrame[] | null;
-  error: string | null;
-}
-
-/** One `{ element, animation, elapsedTicks }` request to `OpenKakutouStage.resolveBGBlends`. */
-export interface BGBlendRequest {
-  element: BGElement;
-  /** The element's action, or `null` for a layer that shows one sprite. */
-  animation: BGAnimation | null;
-  elapsedTicks: number;
-}
-
-/** The `{blends, error}` shape returned synchronously by `OpenKakutouStage.resolveBGBlends`. */
-interface RawResolveBGBlendsResult {
-  blends: BGBlend[] | null;
-  error: string | null;
-}
-
-/** The `{states, error}` shape returned synchronously by `OpenKakutouStage.resolveBGCtrlState`. */
-interface RawResolveBGCtrlStateResult {
-  states: BGCtrlState[][] | null;
-  error: string | null;
-}
-
-/** The `{placements, error}` shape returned synchronously by `OpenKakutouStage.placeBGElements`. */
-interface RawPlaceBGElementsResult {
-  placements: BGPlacement[] | null;
-  error: string | null;
-}
-
 /** The `{handle, error}` shape returned synchronously by `OpenKakutouStage.openStage`. */
 interface RawOpenStageResult {
   handle: number | null;
   error: string | null;
 }
 
-/** The `{placementsJSON, error}` shape returned synchronously by `OpenKakutouStage.placeBGElementsOf`. */
-interface RawPlaceBGElementsOfResult {
-  placementsJSON: string | null;
+/** The `{layersJSON, error}` shape returned synchronously by `OpenKakutouStage.drawStage`. */
+interface RawDrawStageResult {
+  layersJSON: string | null;
   error: string | null;
 }
 
-/** The `{error}` shape returned synchronously by `OpenKakutouStage.closeStage`. */
-interface RawCloseStageResult {
+/** The `{error}` shape returned synchronously by `OpenKakutouStage.setStageSprites` and `closeStage`. */
+interface RawErrorResult {
   error: string | null;
 }
 
@@ -122,48 +78,16 @@ interface OpenKakutouStageGlobal {
     requests: readonly (readonly [number, number])[],
     overrideBytes: Uint8Array | null,
   ): RawSpriteResult[] | null;
-  resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult | null;
-  resolveBGBlends(requestsJSON: string): RawResolveBGBlendsResult | null;
-  placeBGElements(requestJSON: string): RawPlaceBGElementsResult | null;
   openStage(stageJSON: string): RawOpenStageResult | null;
-  placeBGElementsOf(
-    handle: number,
-    requestJSON: string,
-    sprites: Int32Array,
-  ): RawPlaceBGElementsOfResult | null;
-  closeStage(handle: number): RawCloseStageResult | null;
-  resolveAnimationFrames(
-    requestsJSON: string,
-  ): RawResolveAnimationFramesResult | null;
+  setStageSprites(handle: number, table: Int32Array): RawErrorResult | null;
+  drawStage(handle: number, requestJSON: string): RawDrawStageResult | null;
+  closeStage(handle: number): RawErrorResult | null;
 }
 
 /** The error text for an export that answered `null`. */
 function noResultError(exportName: string): string {
   return `OpenKakutouStage.${exportName} returned nothing (internal error in the module)`;
 }
-
-/**
- * Result of the typed `resolveAnimationFrames` wrapper, mirroring
- * `StageResult`'s own discriminated-union shape.
- */
-export type ResolveAnimationFramesResult =
-  | { ok: true; sprites: ResolvedFrame[] }
-  | { ok: false; error: string };
-
-/** Result of the typed `resolveBGCtrlState` wrapper: one `BGCtrlState[]` per requested tick. */
-export type ResolveBGCtrlStateResult =
-  | { ok: true; states: BGCtrlState[][] }
-  | { ok: false; error: string };
-
-/** Result of the typed `resolveBGBlends` wrapper: one `BGBlend` per request, in order. */
-export type ResolveBGBlendsResult =
-  | { ok: true; blends: BGBlend[] }
-  | { ok: false; error: string };
-
-/** Result of the typed `placeBGElements` wrapper: one `BGPlacement` per element, in element order. */
-export type PlaceBGElementsResult =
-  | { ok: true; placements: BGPlacement[] }
-  | { ok: false; error: string };
 
 /** Result of the typed `openStage` wrapper: the handle the module keeps the stage under. */
 export type OpenStageResult =
@@ -172,6 +96,14 @@ export type OpenStageResult =
 
 /** Result of the typed `closeStage` wrapper. */
 export type CloseStageResult = { ok: true } | { ok: false; error: string };
+
+/** Result of the typed `setStageSprites` wrapper. */
+export type SetStageSpritesResult = { ok: true } | { ok: false; error: string };
+
+/** Result of the typed `drawStage` wrapper: the layers to draw, back to front. */
+export type DrawStageResult =
+  | { ok: true; layers: DrawnLayer[] }
+  | { ok: false; error: string };
 
 export interface WasmBridgeOptions {
   /** Fetches `wasm_exec.js`'s source text. Defaults to `fetch(DEFAULT_WASM_EXEC_URL)`. */
@@ -285,74 +217,7 @@ export async function loadStage(
   return { ok: true, stage };
 }
 
-/**
- * Resolves, for one or more animated BG elements at once, which sprite
- * each should currently show — one batched WASM call per rendered
- * playback tick rather than one call per element (see `stage`'s own
- * `docs/wasm.md`, "Resolving animation frames"). A request whose
- * `animation` is `null`, empty, or otherwise degenerate resolves to the
- * blank "nothing to draw" sentinel rather than an error for that entry.
- */
-export async function resolveAnimationFrames(
-  requests: readonly AnimationFrameRequest[],
-  options: WasmBridgeOptions = {},
-): Promise<ResolveAnimationFramesResult> {
-  await ensureGoRuntimeReady(options);
-
-  const raw = getOpenKakutouStage().resolveAnimationFrames(
-    JSON.stringify(requests),
-  );
-
-  if (raw === null) {
-    return { ok: false, error: noResultError("resolveAnimationFrames") };
-  }
-  if (raw.error !== null) {
-    return { ok: false, error: raw.error };
-  }
-  if (raw.sprites === null) {
-    return {
-      ok: false,
-      error:
-        "OpenKakutouStage.resolveAnimationFrames returned neither sprites nor an error",
-    };
-  }
-
-  return { ok: true, sprites: raw.sprites };
-}
-
-/**
- * Resolves the transparency each layer is drawn with (mode, factors, and
- * whether palette index 0 is transparent), in one batched WASM call (see
- * `stage`'s `docs/wasm.md`, "Resolving layer transparency"). A request's
- * `animation` is the element's action, `null` for a layer that shows one sprite.
- */
-export async function resolveBGBlends(
-  requests: readonly BGBlendRequest[],
-  options: WasmBridgeOptions = {},
-): Promise<ResolveBGBlendsResult> {
-  await ensureGoRuntimeReady(options);
-
-  const raw = getOpenKakutouStage().resolveBGBlends(JSON.stringify(requests));
-
-  if (raw === null) {
-    return { ok: false, error: noResultError("resolveBGBlends") };
-  }
-  if (raw.error !== null) {
-    return { ok: false, error: raw.error };
-  }
-  if (raw.blends === null) {
-    return {
-      ok: false,
-      error:
-        "OpenKakutouStage.resolveBGBlends returned neither blends nor an error",
-    };
-  }
-
-  return { ok: true, blends: raw.blends };
-}
-
-// The stage is serialized once per loaded stage, not once per playback tick:
-// the request is `{"stage": <that JSON>, "ticks": [...]}`, built by hand.
+// The stage is serialized once per loaded stage, not once per call.
 const stageJSONCache = new WeakMap<StageData, string>();
 
 function stageToJSON(stage: StageData): string {
@@ -362,41 +227,6 @@ function stageToJSON(stage: StageData): string {
     stageJSONCache.set(stage, json);
   }
   return json;
-}
-
-/**
- * Resolves what the stage's BGCtrl controllers make of every BG element at
- * each requested tick, in one batched WASM call (see `stage`'s
- * `docs/wasm.md`, "Resolving controller-driven layer state"). `states` holds
- * one array per tick, in `ticks` order, each with one entry per
- * `stage.elements` entry.
- */
-export async function resolveBGCtrlState(
-  stage: StageData,
-  ticks: readonly number[],
-  options: WasmBridgeOptions = {},
-): Promise<ResolveBGCtrlStateResult> {
-  await ensureGoRuntimeReady(options);
-
-  const raw = getOpenKakutouStage().resolveBGCtrlState(
-    `{"stage":${stageToJSON(stage)},"ticks":${JSON.stringify(ticks)}}`,
-  );
-
-  if (raw === null) {
-    return { ok: false, error: noResultError("resolveBGCtrlState") };
-  }
-  if (raw.error !== null) {
-    return { ok: false, error: raw.error };
-  }
-  if (raw.states === null) {
-    return {
-      ok: false,
-      error:
-        "OpenKakutouStage.resolveBGCtrlState returned neither states nor an error",
-    };
-  }
-
-  return { ok: true, states: raw.states };
 }
 
 /** One sprite sheet's metadata, or a descriptive error instead of throwing. */
@@ -489,43 +319,6 @@ export async function resolveSpritePixels(
 }
 
 /**
- * Where each element's sprite is drawn for one tick and camera, in one WASM
- * call (see `stage`'s `docs/wasm.md`, "Placing the layers"). `sprites` has one
- * entry per `stage.elements` entry; an element without one is not drawn.
- * `placements` has one entry per element, in order, in view pixels.
- */
-export async function placeBGElements(
-  stage: StageData,
-  tick: number,
-  camera: BGCamera,
-  view: BGView,
-  sprites: readonly BGSpriteInfo[],
-  options: WasmBridgeOptions = {},
-): Promise<PlaceBGElementsResult> {
-  await ensureGoRuntimeReady(options);
-
-  const raw = getOpenKakutouStage().placeBGElements(
-    `{"stage":${stageToJSON(stage)},"tick":${JSON.stringify(tick)},"camera":${JSON.stringify(camera)},"view":${JSON.stringify(view)},"sprites":${JSON.stringify(sprites)}}`,
-  );
-
-  if (raw === null) {
-    return { ok: false, error: noResultError("placeBGElements") };
-  }
-  if (raw.error !== null) {
-    return { ok: false, error: raw.error };
-  }
-  if (raw.placements === null) {
-    return {
-      ok: false,
-      error:
-        "OpenKakutouStage.placeBGElements returned neither placements nor an error",
-    };
-  }
-
-  return { ok: true, placements: raw.placements };
-}
-
-/**
  * Gives the module a stage once (see `stage`'s `docs/wasm.md`, "Placing the
  * layers of a stage given once"), so placing its layers at a tick does not send
  * it again. The module keeps it until `closeStage`: a caller that replaces or
@@ -556,66 +349,79 @@ export async function openStage(
   return { ok: true, handle: raw.handle };
 }
 
-/** The 8 integers per element `placeBGElementsOf` reads: the fields of `BGSpriteInfo`, flips as 0 or 1. */
-function spritesToInt32Array(sprites: readonly BGSpriteInfo[]): Int32Array {
-  const fields = new Int32Array(sprites.length * 8);
+/**
+ * Gives the module the sprite sheet's table (size and axis of every sprite,
+ * `loadSpriteSheet`'s metadata) for a stage opened with `openStage`, so that
+ * `drawStage` can name the sprite of each layer and tell a sprite the sheet
+ * lacks. A second call replaces the table.
+ */
+export async function setStageSprites(
+  handle: number,
+  sprites: readonly Sprite[],
+  options: WasmBridgeOptions = {},
+): Promise<SetStageSpritesResult> {
+  await ensureGoRuntimeReady(options);
+
+  const table = new Int32Array(sprites.length * 6);
   sprites.forEach((sprite, index) => {
-    fields.set(
+    table.set(
       [
+        sprite.group,
+        sprite.image,
         sprite.width,
         sprite.height,
         sprite.axisX,
         sprite.axisY,
-        sprite.offsetX,
-        sprite.offsetY,
-        sprite.flipH ? 1 : 0,
-        sprite.flipV ? 1 : 0,
       ],
-      index * 8,
+      index * 6,
     );
   });
-  return fields;
-}
-
-/**
- * `placeBGElements` for a stage opened with `openStage`: the same placements,
- * one per element in element order. A tick before the last one placed, or a
- * jump, is allowed (the module plays the controllers again from tick 0).
- */
-export async function placeBGElementsOf(
-  handle: number,
-  tick: number,
-  camera: BGCamera,
-  view: BGView,
-  sprites: readonly BGSpriteInfo[],
-  options: WasmBridgeOptions = {},
-): Promise<PlaceBGElementsResult> {
-  await ensureGoRuntimeReady(options);
-
-  const raw = getOpenKakutouStage().placeBGElementsOf(
-    handle,
-    JSON.stringify({ tick, camera, view }),
-    spritesToInt32Array(sprites),
-  );
+  const raw = getOpenKakutouStage().setStageSprites(handle, table);
 
   if (raw === null) {
-    return { ok: false, error: noResultError("placeBGElementsOf") };
+    return { ok: false, error: noResultError("setStageSprites") };
   }
   if (raw.error !== null) {
     return { ok: false, error: raw.error };
   }
-  if (raw.placementsJSON === null) {
+  return { ok: true };
+}
+
+/**
+ * Everything to draw for one tick of a stage opened with `openStage`, in one
+ * call: the layers back to front, each with the sprite it shows (animation
+ * frame, controllers and all), where and how it is drawn and its blend. A tick
+ * before the last one drawn, or a jump, is allowed (the module plays the
+ * controllers again from tick 0).
+ */
+export async function drawStage(
+  handle: number,
+  tick: number,
+  camera: BGCamera,
+  view: BGView,
+  options: WasmBridgeOptions = {},
+): Promise<DrawStageResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().drawStage(
+    handle,
+    JSON.stringify({ tick, camera, view }),
+  );
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("drawStage") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.layersJSON === null) {
     return {
       ok: false,
-      error:
-        "OpenKakutouStage.placeBGElementsOf returned neither placements nor an error",
+      error: "OpenKakutouStage.drawStage returned neither layers nor an error",
     };
   }
 
-  return {
-    ok: true,
-    placements: JSON.parse(raw.placementsJSON) as BGPlacement[],
-  };
+  return { ok: true, layers: JSON.parse(raw.layersJSON) as DrawnLayer[] };
 }
 
 /** Frees a stage opened with `openStage`; its handle is unknown after, so a second close is an error. */

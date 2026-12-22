@@ -1,7 +1,7 @@
 # Blended layers
 
 A layer with a `trans` (add, sub...), or whose animation frames carry a transparency of their own, is drawn
-as Ikemen GO draws it. The factors come from the `stage` module (`resolveBGBlends`, see its `docs/wasm.md`);
+as Ikemen GO draws it. The factors come from the `stage` module (`drawStage` gives each layer's blend, see its `docs/wasm.md`);
 this page is how they become pixels on a Canvas 2D, and what is exact. Source of the formulas:
 Ikemen GO `src/render.go` `renderWithBlending` and `src/shaders/sprite_lib.frag.glsl` @ 54d4148a.
 

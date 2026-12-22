@@ -13,18 +13,7 @@ export interface SpriteRef {
   image: number;
 }
 
-/**
- * The sprite an animated element shows, with its frame's offset and flips
- * (stage v0.28+): what `resolveAnimationFrames` returns per request.
- */
-export interface ResolvedFrame extends SpriteRef {
-  offsetX?: number;
-  offsetY?: number;
-  flipH?: boolean;
-  flipV?: boolean;
-}
-
-/** The camera `placeBGElements` places the layers for (stage's `BGCamera`): Ikemen GO's `Pos[0]`, `Pos[1]` (height times the zoom, down positive) and zoom, in view pixels. */
+/** The camera `drawStage` places the layers for (stage's `BGCamera`): Ikemen GO's `Pos[0]`, `Pos[1]` (height times the zoom, down positive) and zoom, in view pixels. */
 export interface BGCamera {
   x: number;
   y: number;
@@ -35,18 +24,6 @@ export interface BGCamera {
 export interface BGView {
   width: number;
   height: number;
-}
-
-/** The sprite an element shows, for `placeBGElements` (stage's `BGSprite`): size and axis from the sheet, frame offset and flips for an action. */
-export interface BGSpriteInfo {
-  width: number;
-  height: number;
-  axisX: number;
-  axisY: number;
-  offsetX: number;
-  offsetY: number;
-  flipH: boolean;
-  flipV: boolean;
 }
 
 /**
@@ -73,6 +50,22 @@ export interface BGPlacement {
   clipY: number;
   clipW: number;
   clipH: number;
+}
+
+/**
+ * One layer `drawStage` says to draw (stage v0.30+), back to front: `index` is
+ * the element's index in the stage; `group` and `image` name the sprite to take
+ * from the sheet (its frame, offset and flips already chosen by the module);
+ * `placeholder` is true when the sheet's table lacks the sprite (draw a 32 by 32
+ * box at `placement`); `blend` is how it is combined with what is behind it.
+ */
+export interface DrawnLayer {
+  index: number;
+  group: number;
+  image: number;
+  placeholder: boolean;
+  placement: BGPlacement;
+  blend: BGBlend;
 }
 
 /** Stage-level settings (`[BGDef]`, `[StageInfo]`, `[Camera]` sections). */
@@ -199,24 +192,6 @@ export interface BGCtrlDef {
   /** Ticks after which the group's own tick wraps; `0` for no loop. */
   loopTime: number;
   controllers: BGCtrl[] | null;
-}
-
-/**
- * What the controllers make of one BG element at a given tick, as returned
- * by `OpenKakutouStage.resolveBGCtrlState` (one per `StageData.elements`
- * entry, in the same order).
- */
-export interface BGCtrlState {
-  name: string;
-  visible: boolean;
-  enabled: boolean;
-  /** Added to the element's start position (posset/posadd/velset/veladd/sinx/siny). */
-  offsetX: number;
-  offsetY: number;
-  /** Action number set by an `anim` controller, `-1` when the element's own action applies. */
-  animAction: number;
-  /** The ticks the element's animation has played (restarts on an `anim` switch, frozen while disabled): what `resolveAnimationFrames` is given (stage v0.29+). */
-  animElapsed: number;
 }
 
 /** The box the camera's own position is clamped to (`[Camera]` bounds). */

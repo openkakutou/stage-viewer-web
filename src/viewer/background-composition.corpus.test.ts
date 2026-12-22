@@ -1,6 +1,6 @@
 // Real-stage-corpus rendering sanity test (backlog item 010, reworked by item
 // 024). Unlike every other test in this file's neighborhood, this one runs the
-// full real pipeline (stage.wasm -> placeBGElements -> buildDrawPlan) against
+// full real pipeline (stage.wasm -> drawStage -> buildDrawPlan) against
 // every `.def` file in a local, machine-specific corpus of real, unmodified
 // stages — gated on the same `STAGE_CORPUS_DIR` env var the sibling `stage`
 // repo's own `corpus_compat_test.go` uses (unset => skipped, never runs in CI
@@ -13,25 +13,20 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  closeStage,
+  drawStage,
   loadSpriteSheet,
   loadStage,
-  placeBGElements,
-  resolveAnimationFrames,
+  openStage,
   resolveSpritePixels,
+  setStageSprites,
 } from "../wasm/bridge.ts";
-import type {
-  BGAnimation,
-  BGElement,
-  ResolvedFrame,
-  Sprite,
-} from "../wasm/types.ts";
+import type { BGElement, Sprite } from "../wasm/types.ts";
 import { GAME_VIEW, gameWindowCamera } from "./background-camera.ts";
 import {
   type ResolvedSpritePixels,
   buildDrawPlan,
-  classifyAnimationElements,
   collectSpriteRequests,
-  spriteInfoByElement,
   spriteRequestKey,
 } from "./background-composition.ts";
 
@@ -168,109 +163,63 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
     }
   });
 
-  // Resolve tick 0 for every "anim" element with a matching animation
-  // block, mirroring background-preview.ts's own first-render behavior —
-  // a real stage's animated element must show a sensible frame immediately,
-  // not just once Play is clicked.
-  const resolvedSpriteByElementIndex = new Map<number, ResolvedFrame>();
-  const requestable = elements
-    .map((element, index) => ({ element, index }))
-    .filter(({ element }) => element.type === "anim")
-    .map(({ element, index }) => ({
-      index,
-      animation: stage.animations?.[String(element.actionNumber)],
-    }))
-    .filter(
-      (entry): entry is { index: number; animation: BGAnimation } =>
-        entry.animation !== undefined,
-    );
-  if (requestable.length > 0) {
-    try {
-      const animResult = await resolveAnimationFrames(
-        requestable.map((entry) => ({
-          animation: entry.animation,
-          elapsedTicks: 0,
-        })),
-        stageBridgeOptions,
-      );
-      if (animResult.ok) {
-        requestable.forEach((entry, i) => {
-          const sprite = animResult.sprites[i];
-          if (sprite) resolvedSpriteByElementIndex.set(entry.index, sprite);
-        });
-      }
-    } catch {
-      // Degrades the same way background-preview.ts does: leave whatever
-      // was already resolved (nothing, at tick 0) rather than failing the
-      // whole scan over a transient WASM-call failure.
-    }
+  // One call for the whole tick 0, as the preview makes it.
+  const opened = await openStage(stage, stageBridgeOptions);
+  if (!opened.ok) {
+    return { status: "failed", problems: [`openStage: ${opened.error}`] };
   }
-
-  const animationStatusByElementIndex = classifyAnimationElements(
-    elements,
-    stage.animations,
-    resolvedSpriteByElementIndex,
-    spriteMetaByKey,
-  );
-
-  const sprites = spriteInfoByElement(
-    elements,
-    spriteMetaByKey,
-    animationStatusByElementIndex,
-    resolvedSpriteByElementIndex,
-  );
-  const placed = await placeBGElements(
-    stage,
-    0,
-    gameWindowCamera(stage.bgDef, 0),
-    GAME_VIEW,
-    sprites,
-    stageBridgeOptions,
-  );
-  if (!placed.ok) {
-    return { status: "failed", problems: [`placeBGElements: ${placed.error}`] };
-  }
-
   const problems: string[] = [];
-  placed.placements.forEach((placement, index) => {
-    const numbers = Object.values(placement).filter(
-      (value): value is number => typeof value === "number",
+  try {
+    const table = await setStageSprites(
+      opened.handle,
+      [...spriteMetaByKey.values()],
+      stageBridgeOptions,
     );
-    if (!numbers.every(Number.isFinite)) {
-      problems.push(
-        `element "${elements[index]?.name ?? index}" (index ${index}): a placement number is not finite`,
-      );
+    if (!table.ok) {
+      return {
+        status: "failed",
+        problems: [`setStageSprites: ${table.error}`],
+      };
     }
-  });
-  const plan = buildDrawPlan(
-    elements,
-    spriteMetaByKey,
-    pixelsByKey,
-    placed.placements,
-    1,
-    animationStatusByElementIndex,
-  );
-  const spritesOnView = plan.filter(
-    (command) =>
-      command.kind === "sprite" &&
-      command.x < GAME_VIEW.width &&
-      command.x + command.width > 0 &&
-      command.y < GAME_VIEW.height &&
-      command.y + command.height > 0,
-  );
-  const hasPixels = elements.some((element, index) => {
-    const info = sprites[index];
-    return (
-      (element.type === "normal" ||
-        element.type === "parallax" ||
-        element.type === "anim") &&
-      info !== undefined &&
-      info.width > 0 &&
-      pixelsByKey.size > 0
+    const drawn = await drawStage(
+      opened.handle,
+      0,
+      gameWindowCamera(stage.bgDef, 0),
+      GAME_VIEW,
+      stageBridgeOptions,
     );
-  });
-  if (hasPixels && spritesOnView.length === 0) {
-    problems.push("no sprite is drawn on the game's 320x240 view at its start");
+    if (!drawn.ok) {
+      return { status: "failed", problems: [`drawStage: ${drawn.error}`] };
+    }
+
+    for (const layer of drawn.layers) {
+      const numbers = Object.values(layer.placement).filter(
+        (value): value is number => typeof value === "number",
+      );
+      if (!numbers.every(Number.isFinite)) {
+        problems.push(
+          `element "${elements[layer.index]?.name ?? layer.index}" (index ${layer.index}): a placement number is not finite`,
+        );
+      }
+    }
+    const plan = buildDrawPlan(drawn.layers, pixelsByKey, 1);
+    const spritesOnView = plan.filter(
+      (command) =>
+        command.kind === "sprite" &&
+        command.x < GAME_VIEW.width &&
+        command.x + command.width > 0 &&
+        command.y < GAME_VIEW.height &&
+        command.y + command.height > 0,
+    );
+    if (pixelsByKey.size > 0 && drawn.layers.length > 0) {
+      if (spritesOnView.length === 0) {
+        problems.push(
+          "no sprite is drawn on the game's 320x240 view at its start",
+        );
+      }
+    }
+  } finally {
+    await closeStage(opened.handle, stageBridgeOptions);
   }
 
   return problems.length > 0

@@ -1,25 +1,19 @@
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import {
-  type BGBlendRequest,
   type WasmBridgeOptions,
   closeStage as defaultCloseStage,
+  drawStage as defaultDrawStage,
   loadSpriteSheet as defaultLoadSpriteSheet,
   openStage as defaultOpenStage,
-  placeBGElementsOf as defaultPlaceBGElementsOf,
-  resolveAnimationFrames as defaultResolveAnimationFrames,
-  resolveBGBlends as defaultResolveBGBlends,
-  resolveBGCtrlState as defaultResolveBGCtrlState,
   resolveSpritePixels as defaultResolveSpritePixels,
+  setStageSprites as defaultSetStageSprites,
 } from "../wasm/bridge.ts";
 import type {
-  BGAnimation,
   BGBlend,
   BGCamera,
-  BGCtrlState,
   BGElement,
-  BGPlacement,
-  ResolvedFrame,
+  DrawnLayer,
   Sprite,
   StageData,
 } from "../wasm/types.ts";
@@ -30,20 +24,14 @@ import {
   overviewCamera,
 } from "./background-camera.ts";
 import {
-  type AnimationFrameStatus,
-  DEFAULT_BLEND,
   type DrawCommand,
   INITIAL_PLAYBACK_STATE,
   type PlaybackState,
   type ResolvedSpritePixels,
   advancePlayback,
-  blendDependsOnTicks,
   buildDrawPlan,
-  classifyAnimationElements,
   collectSpriteRequests,
-  resolveElementAction,
   resolveLocalCoordSize,
-  spriteInfoByElement,
   spriteRequestKey,
 } from "./background-composition.ts";
 // BG element browser + background preview renderer (backlog item 004): a
@@ -74,15 +62,13 @@ import {
   renderModelPreview as defaultRenderModelPreview,
 } from "./model-preview.ts";
 
-/** How many upcoming ticks one `resolveBGCtrlState` call resolves (one second of playback). */
-const CONTROLLER_WINDOW_TICKS = 60;
-
-/** The BGCtrl types that change which frame an element shows or whether it plays. */
-const ANIMATION_CONTROLLER_TYPES: ReadonlySet<string> = new Set([
-  "anim",
-  "enable",
-  "enabled",
-]);
+/** How a layer is drawn when nothing says otherwise (and over a 3D layer): opaque, palette index 0 transparent. */
+const DEFAULT_BLEND: BGBlend = {
+  mode: "none",
+  src: 255,
+  dst: 0,
+  masked: true,
+};
 
 export interface BackgroundPreviewOptions {
   /** Decodes sprite sheet metadata via the WASM bridge. Defaults to the real bridge; injectable for testing. */
@@ -91,13 +77,7 @@ export interface BackgroundPreviewOptions {
   resolveSpritePixels?: typeof defaultResolveSpritePixels;
   /** Forwarded to the sprite sheet and sprite pixel WASM bridge calls; injectable for testing. */
   bridgeOptions?: WasmBridgeOptions;
-  /** Resolves the current frame of every animated BG element, once per playback tick. Defaults to the real `stage` WASM bridge; injectable for testing. */
-  resolveAnimationFrames?: typeof defaultResolveAnimationFrames;
-  /** Resolves the transparency each layer is drawn with (its blend factors and mask). Defaults to the real `stage` WASM bridge; injectable for testing. */
-  resolveBGBlends?: typeof defaultResolveBGBlends;
-  /** Resolves the BGCtrl controller state of the current tick, once per tick, only for a stage that has controllers. Defaults to the real `stage` WASM bridge; injectable for testing. */
-  resolveBGCtrlState?: typeof defaultResolveBGCtrlState;
-  /** Forwarded to `resolveAnimationFrames` and `resolveBGCtrlState`; injectable for testing. */
+  /** Forwarded to the calls that open the stage, give it its sprite table, draw it and free it; injectable for testing. */
   stageBridgeOptions?: WasmBridgeOptions;
   /** Executes a draw plan on the canvas. Defaults to the real canvas 2D draw; injectable for testing. `hasModelLayer` (4th arg) tells it whether to skip its own opaque surface fill (backlog item 006) so a composited 3D layer behind it shows through. */
   drawComposition?: (
@@ -123,20 +103,27 @@ export interface BackgroundPreviewOptions {
   modelPreviewOptions?: ModelPreviewOptions;
 }
 
+/**
+ * The status text after a row's summary. An `"anim"` element is a problem when
+ * the module drew its sprite as a placeholder (it is not in the sheet), or when
+ * it draws nothing and the stage has no animation block for its action; every
+ * other element when the sheet lacks its sprite.
+ */
 function elementStatusLabel(
   element: BGElement,
   spriteMetaByKey: ReadonlyMap<string, Sprite>,
-  animationStatus: AnimationFrameStatus | undefined,
+  layer: DrawnLayer | undefined,
+  hasOwnAnimation: boolean,
 ): string {
   if (element.type === "anim") {
-    if (!animationStatus || animationStatus.kind === "no-animation") {
-      return t("background.statusNoAnimation", "no matching animation block");
-    }
-    if (animationStatus.kind === "unresolved-sprite") {
+    if (layer?.placeholder) {
       return t(
         "background.statusUnresolvedSprite",
         "resolved sprite is out of range",
       );
+    }
+    if (layer === undefined && !hasOwnAnimation) {
+      return t("background.statusNoAnimation", "no matching animation block");
     }
     return "";
   }
@@ -341,26 +328,16 @@ export function renderBackgroundPreview(
   const cancelAnimationFrameFn =
     options.cancelAnimationFrame ??
     globalThis.cancelAnimationFrame.bind(globalThis);
-  const resolveAnimationFramesFn =
-    options.resolveAnimationFrames ?? defaultResolveAnimationFrames;
-  const resolveBGBlendsFn = options.resolveBGBlends ?? defaultResolveBGBlends;
-  const resolveBGCtrlStateFn =
-    options.resolveBGCtrlState ?? defaultResolveBGCtrlState;
-  // Only a controller that switches an animation or enables an element changes
-  // the frame an element shows: the others (visible, position, speed, sine)
-  // are applied by the module when it places the layers, so a stage with only
-  // those asks the module nothing about its controllers.
-  const hasControllers = (loadedStage.bgCtrlDefs ?? []).some((group) =>
-    (group.controllers ?? []).some((controller) =>
-      ANIMATION_CONTROLLER_TYPES.has(controller.type),
-    ),
+  // With a controller that switches an animation, an anim element may show
+  // any action, so every action's sprites are decoded, not only the
+  // elements' own.
+  const hasAnimationControllers = (loadedStage.bgCtrlDefs ?? []).some((group) =>
+    (group.controllers ?? []).some((controller) => controller.type === "anim"),
   );
-  // With controllers, an anim element may be switched to any action, so
-  // every action's sprites are decoded, not only the elements' own.
   const spriteRequests = collectSpriteRequests(
     elements,
     loadedStage.animations,
-    hasControllers,
+    hasAnimationControllers,
   );
 
   const animatedElementIndices = elements
@@ -371,29 +348,12 @@ export function renderBackgroundPreview(
   let plan: DrawCommand[] = [];
   let spriteMetaByKey = new Map<string, Sprite>();
   let pixelsByKey = new Map<string, ResolvedSpritePixels>();
-  let resolvedSpriteByElementIndex = new Map<number, ResolvedFrame>();
-  // Where each layer is drawn at the tick last resolved, from the module, in
-  // view pixels; `null` until it has answered once (an element is then not
-  // drawn), and kept as it was when a later answer fails.
-  let placements: readonly BGPlacement[] | null = null;
-  let animationStatusByElementIndex: ReadonlyMap<number, AnimationFrameStatus> =
-    new Map();
-  // The controllers' state of the tick last resolved, one entry per element;
-  // `null` without controllers or when that tick's resolution failed.
-  let controllerStates: readonly BGCtrlState[] | null = null;
-  // The blend each drawn element has at the tick last resolved; an element
-  // missing from it is drawn with `DEFAULT_BLEND`.
-  let blendByElementIndex: ReadonlyMap<number, BGBlend> = new Map();
-  // The elements whose blend never changes, once resolved for an action:
-  // `index:action` keys.
-  const settledBlendKeys = new Set<string>();
-  // The controller states of the next `CONTROLLER_WINDOW_TICKS` ticks, from
-  // one WASM call: that call re-parses the whole stage, so it is not made
-  // at every tick. `null` until filled, and again after a Reset.
-  let controllerWindow: {
-    firstTick: number;
-    states: BGCtrlState[][];
-  } | null = null;
+  // What the module said to draw at the tick last resolved: the layers back to
+  // front, and the same by element index (for the list's status labels). `null`
+  // until it has answered once (nothing is then drawn), and kept as it was when
+  // a later answer fails.
+  let layers: readonly DrawnLayer[] | null = null;
+  let layerByIndex = new Map<number, DrawnLayer>();
   let rowMainSpansByIndex = new Map<number, HTMLElement>();
   let rowStatusSpansByIndex = new Map<number, HTMLElement>();
   let playbackState: PlaybackState = INITIAL_PLAYBACK_STATE;
@@ -467,6 +427,22 @@ export function renderBackgroundPreview(
         await closeHandle(result.handle);
         return null;
       }
+      // The sheet's table tells the module which sprites exist, so a layer
+      // whose sprite is missing comes back a placeholder.
+      const table = await defaultSetStageSprites(
+        result.handle,
+        [...spriteMetaByKey.values()],
+        options.stageBridgeOptions,
+      );
+      if (!table.ok) {
+        openingStage = null;
+        await closeHandle(result.handle);
+        return null;
+      }
+      if (closed) {
+        await closeHandle(result.handle);
+        return null;
+      }
       stageHandle = result.handle;
       return result.handle;
     } catch {
@@ -483,44 +459,43 @@ export function renderBackgroundPreview(
     }
   }
 
-  // Asks the module where every layer goes for the tick and camera. A failure
-  // (rejection or typed error) keeps the previous answer.
-  async function resolvePlacementsForCurrentTick(): Promise<void> {
+  // Asks the module for everything to draw at the tick and camera, in one
+  // call: the layers back to front with their sprite, place and blend. A
+  // failure (rejection or typed error) keeps the previous answer.
+  async function resolveLayersForCurrentTick(): Promise<void> {
     const handle = await openedStageHandle();
     if (handle === null) return;
-    const sprites = spriteInfoByElement(
-      elements,
-      spriteMetaByKey,
-      animationStatusByElementIndex,
-      resolvedSpriteByElementIndex,
-    );
     try {
-      const result = await defaultPlaceBGElementsOf(
+      const result = await defaultDrawStage(
         handle,
         Math.floor(playbackState.elapsedTicksExact),
         currentCamera(),
         view,
-        sprites,
         options.stageBridgeOptions,
       );
-      if (result.ok && result.placements.length === elements.length) {
-        placements = result.placements;
+      if (result.ok) {
+        layers = result.layers;
+        layerByIndex = new Map(
+          result.layers.map((layer) => [layer.index, layer]),
+        );
       }
     } catch {
-      // The module could not answer this tick: the last placements are kept.
+      // The module could not answer this tick: the last layers are kept.
     }
   }
 
-  function rebuildPlanAndDraw(): void {
-    plan = buildDrawPlan(
-      elements,
+  function statusLabelFor(index: number): string {
+    const element = elements[index] as BGElement;
+    return elementStatusLabel(
+      element,
       spriteMetaByKey,
-      pixelsByKey,
-      placements ?? [],
-      factor,
-      animationStatusByElementIndex,
-      blendByElementIndex,
+      layerByIndex.get(index),
+      loadedStage.animations?.[String(element.actionNumber)] !== undefined,
     );
+  }
+
+  function rebuildPlanAndDraw(): void {
+    plan = buildDrawPlan(layers ?? [], pixelsByKey, factor);
     const width = view.width * factor;
     const height = view.height * factor;
 
@@ -542,12 +517,7 @@ export function renderBackgroundPreview(
     for (const index of animatedElementIndices) {
       const span = rowStatusSpansByIndex.get(index);
       if (!span) continue;
-      const element = elements[index] as BGElement;
-      const label = elementStatusLabel(
-        element,
-        spriteMetaByKey,
-        animationStatusByElementIndex.get(index),
-      );
+      const label = statusLabelFor(index);
       span.textContent = label ? ` · ${label}` : "";
     }
   }
@@ -562,192 +532,10 @@ export function renderBackgroundPreview(
       if (mainSpan) mainSpan.textContent = rowSummaryText(element);
       const statusSpan = rowStatusSpansByIndex.get(index);
       if (statusSpan) {
-        const label = elementStatusLabel(
-          element,
-          spriteMetaByKey,
-          animationStatusByElementIndex.get(index),
-        );
+        const label = statusLabelFor(index);
         statusSpan.textContent = label ? ` · ${label}` : "";
       }
     });
-  }
-
-  // Returns the controllers' state for `tick`, from the cached window when
-  // it covers `tick`, else from a new WASM call for the window starting at
-  // `tick`. A failure (rejection or typed error) or a malformed answer
-  // returns `null`: this tick is drawn as a stage without controllers, and
-  // nothing is cached, so the next tick tries again.
-  async function resolveControllerStates(
-    tick: number,
-  ): Promise<readonly BGCtrlState[] | null> {
-    if (!hasControllers) return null;
-    const cached = stateFromWindow(tick);
-    if (cached) return cached;
-    try {
-      const ticks = Array.from(
-        { length: CONTROLLER_WINDOW_TICKS },
-        (_, i) => tick + i,
-      );
-      const result = await resolveBGCtrlStateFn(
-        loadedStage,
-        ticks,
-        options.stageBridgeOptions,
-      );
-      if (!result.ok) return null;
-      controllerWindow = { firstTick: tick, states: result.states };
-      return stateFromWindow(tick);
-    } catch {
-      return null;
-    }
-  }
-
-  function stateFromWindow(tick: number): readonly BGCtrlState[] | null {
-    if (!controllerWindow) return null;
-    const states = controllerWindow.states[tick - controllerWindow.firstTick];
-    if (states?.length !== elements.length) return null;
-    return states;
-  }
-
-  // Resolves the controller state, then every animated element that
-  // actually has a matching animation block (its own, or the one a
-  // controller switched it to) in one batched call (see stage's own
-  // docs/wasm.md) for the tick `playbackState` is currently at. An element
-  // with no matching block is never sent to the WASM bridge at all — there
-  // is nothing for it to resolve, and `classifyAnimationElements` already
-  // reports it as "no-animation" independent of any resolution attempt. On
-  // a whole-call failure (rejection or a typed `{ok:false}`), the previous
-  // resolution is left untouched (stale-but-valid) rather than crashing the
-  // playback loop or flashing every animated element to "broken" for one
-  // transient error.
-  async function resolveAnimationStatusesForCurrentTick(): Promise<void> {
-    const tick = Math.floor(playbackState.elapsedTicksExact);
-    controllerStates = await resolveControllerStates(tick);
-
-    const actionByElementIndex = new Map<number, number>();
-    const requestable: {
-      index: number;
-      animation: BGAnimation;
-      elapsedTicks: number;
-    }[] = [];
-    for (const index of animatedElementIndices) {
-      const element = elements[index] as BGElement;
-      const state = controllerStates?.[index];
-      const action = resolveElementAction(
-        element,
-        state,
-        loadedStage.animations,
-      );
-      actionByElementIndex.set(index, action);
-      const animation = loadedStage.animations?.[String(action)];
-      if (animation !== undefined) {
-        // The module counts the ticks the animation has played (restarted by
-        // an `anim` switch, frozen while the element is disabled). Without
-        // controller state the animation has played since tick 0 (also when
-        // a transient failure leaves a stage with controllers without it).
-        requestable.push({
-          index,
-          animation,
-          elapsedTicks: state?.animElapsed ?? tick,
-        });
-      }
-    }
-
-    if (requestable.length > 0) {
-      try {
-        const result = await resolveAnimationFramesFn(
-          requestable.map(({ animation, elapsedTicks }) => ({
-            animation,
-            elapsedTicks,
-          })),
-          options.stageBridgeOptions,
-        );
-        if (result.ok) {
-          const next = new Map(resolvedSpriteByElementIndex);
-          requestable.forEach((entry, i) => {
-            const sprite = result.sprites[i];
-            if (sprite) next.set(entry.index, sprite);
-          });
-          resolvedSpriteByElementIndex = next;
-        }
-      } catch {
-        // The WASM module itself couldn't start/respond this tick — fall
-        // through to classification with whatever was already resolved.
-      }
-    }
-
-    animationStatusByElementIndex = classifyAnimationElements(
-      elements,
-      loadedStage.animations,
-      resolvedSpriteByElementIndex,
-      spriteMetaByKey,
-      actionByElementIndex,
-    );
-
-    await resolveBlendsForCurrentTick(
-      tick,
-      actionByElementIndex,
-      requestable.map((entry) => entry.index),
-      new Map(requestable.map((entry) => [entry.index, entry.elapsedTicks])),
-    );
-    await resolvePlacementsForCurrentTick();
-  }
-
-  // Asks the module for the blend of every drawn layer that has none yet, and
-  // again at each tick for an animated layer whose frames write a
-  // transparency of their own: the others cannot change, so are asked once
-  // (per action, for an animated one). A failure keeps what was resolved
-  // before, as `resolveAnimationFrames` does.
-  async function resolveBlendsForCurrentTick(
-    tick: number,
-    actionByElementIndex: ReadonlyMap<number, number>,
-    animatedWithAction: readonly number[],
-    elapsedByElementIndex: ReadonlyMap<number, number>,
-  ): Promise<void> {
-    const entries: { index: number; settledKey: string | null }[] = [];
-    const requests: BGBlendRequest[] = [];
-    elements.forEach((element, index) => {
-      if (
-        element.type !== "normal" &&
-        element.type !== "parallax" &&
-        element.type !== "anim"
-      ) {
-        return;
-      }
-      const action = actionByElementIndex.get(index) ?? element.actionNumber;
-      const animation =
-        element.type === "anim" && animatedWithAction.includes(index)
-          ? (loadedStage.animations?.[String(action)] ?? null)
-          : null;
-      const settledKey = blendDependsOnTicks(animation)
-        ? null
-        : `${index}:${animation === null ? "-" : action}`;
-      if (settledKey !== null && settledBlendKeys.has(settledKey)) return;
-      entries.push({ index, settledKey });
-      requests.push({
-        element,
-        animation,
-        elapsedTicks: elapsedByElementIndex.get(index) ?? tick,
-      });
-    });
-    if (requests.length === 0) return;
-
-    try {
-      const result = await resolveBGBlendsFn(
-        requests,
-        options.stageBridgeOptions,
-      );
-      if (!result.ok) return;
-      const next = new Map(blendByElementIndex);
-      entries.forEach((entry, i) => {
-        const blend = result.blends[i];
-        if (!blend) return;
-        next.set(entry.index, blend);
-        if (entry.settledKey !== null) settledBlendKeys.add(entry.settledKey);
-      });
-      blendByElementIndex = next;
-    } catch {
-      // The module could not answer this tick: the blends resolved before are kept.
-    }
   }
 
   async function tick(timestamp: number): Promise<void> {
@@ -767,7 +555,7 @@ export function renderBackgroundPreview(
   }
 
   async function redrawAtCurrentTick(): Promise<void> {
-    await resolveAnimationStatusesForCurrentTick();
+    await resolveLayersForCurrentTick();
     rebuildPlanAndDraw();
     updateAnimRowLabels();
   }
@@ -809,7 +597,6 @@ export function renderBackgroundPreview(
     // The next tick while playing measures its delta from the reset, not
     // from the frame drawn before it.
     lastFrameTimestamp = null;
-    controllerWindow = null;
     void redrawAtCurrentTick();
   });
 
@@ -860,19 +647,14 @@ export function renderBackgroundPreview(
     // Resolves tick 0 so an animated element shows its first frame
     // immediately, before Play is ever clicked — matches how a static
     // element's sprite is already visible on first render.
-    await resolveAnimationStatusesForCurrentTick();
+    await resolveLayersForCurrentTick();
 
     status.remove();
-    const built = buildList(
-      elements,
-      spriteMetaByKey,
-      animationStatusByElementIndex,
-      (index) => {
-        selectedElementIndex = index;
-        highlightRow(list, index);
-        drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
-      },
-    );
+    const built = buildList(elements, statusLabelFor, (index) => {
+      selectedElementIndex = index;
+      highlightRow(list, index);
+      drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+    });
     rowMainSpansByIndex = built.mainSpansByIndex;
     rowStatusSpansByIndex = built.statusSpansByIndex;
     localeRefreshers.push(refreshAllRowTexts);
@@ -912,7 +694,7 @@ export function renderBackgroundPreview(
         if (next !== "overview" && next !== "game-window") return;
         if (next === viewMode) return;
         viewMode = next;
-        void resolvePlacementsForCurrentTick().then(rebuildPlanAndDraw);
+        void resolveLayersForCurrentTick().then(rebuildPlanAndDraw);
       });
       localeRefreshers.push(() => {
         viewModeGroup.setAttribute(
@@ -966,8 +748,7 @@ export function renderBackgroundPreview(
 
 function buildList(
   elements: readonly BGElement[],
-  spriteMetaByKey: ReadonlyMap<string, Sprite>,
-  animationStatusByElementIndex: ReadonlyMap<number, AnimationFrameStatus>,
+  statusLabelOf: (index: number) => string,
   onSelect: (index: number) => void,
 ): {
   list: HTMLElement;
@@ -991,11 +772,7 @@ function buildList(
     row.appendChild(mainSpan);
     mainSpansByIndex.set(index, mainSpan);
 
-    const statusLabel = elementStatusLabel(
-      element,
-      spriteMetaByKey,
-      animationStatusByElementIndex.get(index),
-    );
+    const statusLabel = statusLabelOf(index);
     const statusSpan = document.createElement("span");
     statusSpan.className = "background-preview__row-status";
     statusSpan.textContent = statusLabel ? ` · ${statusLabel}` : "";
