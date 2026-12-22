@@ -221,7 +221,12 @@ The canvas is the view, 320 by 240, times `canvasFactor(localCoordWidth)`
 canvas pixels per view pixel, so art made for 640 or 1280 pixels across is not
 shrunk. `blend-draw.ts` (`paintPlacement`) paints each tile of a placement,
 mirrored when a size is negative, as a trapezoid when the top and bottom edges
-differ, cut to the clip rectangle, with the layer's blend. A `.def` whose
+differ (cut into bands of at least 1 view pixel, finer wherever the edges move
+by more than half a pixel from one band to the next, so that no step shows;
+copies and bands outside the canvas or the clip window are not painted), a
+tiled rectangle layer as one fill of a repeated pattern (the sprite, or a block
+of copies drawn one by one when the scale or origin is fractional, with the same
+pixels as drawing every copy), cut to the clip rectangle, with the layer's blend. A `.def` whose
 `[StageInfo]` omits `localcoord` gets Ikemen GO's `320x240`
 (`resolveLocalCoordSize`, backlog item 016) before the factor is chosen.
 

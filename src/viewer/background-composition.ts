@@ -219,6 +219,8 @@ export type DrawCommand =
       pixels: Uint8Array;
       /** How the sprite is combined with what is behind it (see `drawBlendedSprite`). */
       blend: BGBlend;
+      /** Canvas pixels per view pixel: a trapezoid is cut into bands of 2 view pixels. */
+      factor: number;
     }
   | {
       kind: "placeholder";
@@ -265,6 +267,7 @@ export function buildDrawPlan(
       pixelHeight: resolved.height,
       pixels: resolved.pixels,
       blend: layer.blend,
+      factor,
     });
   }
   return commands;

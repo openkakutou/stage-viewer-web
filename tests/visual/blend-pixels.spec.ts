@@ -27,7 +27,7 @@ const moduleCode = `${
       target: ts.ScriptTarget.ES2022,
     },
   }).outputText
-}\nwindow.blendDraw = { drawBlendedSprite };`;
+}\nwindow.blendDraw = { drawBlendedSprite, paintCopy, paintPlacement };`;
 
 type Rgb = [number, number, number];
 interface Case {
@@ -226,6 +226,7 @@ for (const c of cases) {
       ).blendDraw.drawBlendedSprite;
       draw(ctx, {
         kind: "sprite",
+        factor: 1,
         elementIndex: 0,
         x: 0,
         y: 0,
@@ -405,6 +406,7 @@ for (const c of placeCases) {
         ).blendDraw.drawBlendedSprite;
         draw(ctx, {
           kind: "sprite",
+          factor: 1,
           elementIndex: 0,
           x: 0,
           y: 0,
@@ -433,5 +435,206 @@ for (const c of placeCases) {
         expect(got.slice(0, 3), `pixel ${i}`).toEqual(want);
       }
     });
+  });
+}
+
+// A tiled rectangle layer is painted with one pattern fill (paintPlacement); its
+// pixels must be those of drawing the copies one by one (paintCopy). A 3x2
+// sprite of six different colours is tiled on a 40x20 canvas, with integer and
+// fractional sizes and steps, a gap between the copies, and mirrored.
+const tiledCases: {
+  name: string;
+  placement: Record<string, number | boolean>;
+}[] = [
+  {
+    name: "integer scale, copies edge to edge",
+    placement: {
+      x: 2,
+      y: 1,
+      width: 6,
+      height: 4,
+      stepX: 6,
+      stepY: 4,
+      firstX: 0,
+      countX: 5,
+      firstY: 0,
+      countY: 3,
+    },
+  },
+  {
+    name: "integer scale with a gap of a whole source pixel between the copies",
+    placement: {
+      x: 2,
+      y: 1,
+      width: 6,
+      height: 4,
+      stepX: 8,
+      stepY: 6,
+      firstX: 0,
+      countX: 4,
+      firstY: 0,
+      countY: 3,
+    },
+  },
+  {
+    name: "fractional scale and origin, copies edge to edge",
+    placement: {
+      x: 1.25,
+      y: 0.5,
+      width: 4.5,
+      height: 3.25,
+      stepX: 4.5,
+      stepY: 3.25,
+      firstX: 0,
+      countX: 8,
+      firstY: 0,
+      countY: 5,
+    },
+  },
+  {
+    name: "fractional scale with a gap",
+    placement: {
+      x: 1.25,
+      y: 0.5,
+      width: 4.5,
+      height: 3.25,
+      stepX: 6,
+      stepY: 13 / 3,
+      firstX: 0,
+      countX: 6,
+      firstY: 0,
+      countY: 4,
+    },
+  },
+  {
+    // 160/37: the steps add up to a whole number of pixels after 37 copies.
+    name: "a step that is whole only after 37 copies",
+    placement: {
+      x: 1.5135135135135136,
+      y: 0.7567567567567568,
+      width: 4.324324324324325,
+      height: 4.324324324324325,
+      stepX: 4.324324324324325,
+      stepY: 4.324324324324325,
+      firstX: -1,
+      countX: 10,
+      firstY: -1,
+      countY: 5,
+    },
+  },
+  {
+    name: "mirrored on x and y",
+    placement: {
+      x: 38,
+      y: 19,
+      width: -6,
+      height: -4,
+      stepX: -6,
+      stepY: -4,
+      firstX: 0,
+      countX: 6,
+      firstY: 0,
+      countY: 4,
+    },
+  },
+  {
+    name: "copies starting before the origin",
+    placement: {
+      x: 20,
+      y: 10,
+      width: 6,
+      height: 4,
+      stepX: 6,
+      stepY: 4,
+      firstX: -3,
+      countX: 6,
+      firstY: -2,
+      countY: 5,
+    },
+  },
+];
+
+for (const c of tiledCases) {
+  test(`tiled rectangle: ${c.name} is the same as drawing the copies one by one`, async ({
+    page,
+  }) => {
+    await page.setContent(
+      "<canvas id=a width=40 height=20></canvas><canvas id=b width=40 height=20></canvas>",
+    );
+    await page.addScriptTag({ type: "module", content: moduleCode });
+    await page.waitForFunction(
+      () => (window as unknown as { blendDraw?: unknown }).blendDraw,
+    );
+
+    const mismatched = await page.evaluate((input) => {
+      const lib = (
+        window as unknown as {
+          blendDraw: {
+            paintCopy: (...args: unknown[]) => void;
+            paintPlacement: (...args: unknown[]) => void;
+          };
+        }
+      ).blendDraw;
+      const source = document.createElement("canvas");
+      source.width = 3;
+      source.height = 2;
+      const sctx = source.getContext("2d") as CanvasRenderingContext2D;
+      const colours = ["#f00", "#0f0", "#00f", "#ff0", "#0ff", "#f0f"];
+      colours.forEach((colour, i) => {
+        sctx.fillStyle = colour;
+        sctx.fillRect(i % 3, Math.floor(i / 3), 1, 1);
+      });
+      const p = {
+        drawn: true,
+        bottomX: input.x,
+        bottomWidth: input.width,
+        bottomStepX: input.stepX,
+        clipX: 0,
+        clipY: 0,
+        clipW: 40,
+        clipH: 20,
+        ...input,
+      };
+      const read = (id: string) => {
+        const ctx = (
+          document.getElementById(id) as HTMLCanvasElement
+        ).getContext("2d", {
+          willReadFrequently: true,
+        }) as CanvasRenderingContext2D;
+        ctx.fillStyle = "#222";
+        ctx.fillRect(0, 0, 40, 20);
+        ctx.imageSmoothingEnabled = false;
+        return ctx;
+      };
+      const viaPattern = read("a");
+      lib.paintPlacement(viaPattern, source, 3, 2, p);
+      const copies = read("b");
+      for (let j = p.firstY; j < p.firstY + p.countY; j++) {
+        for (let i = p.firstX; i < p.firstX + p.countX; i++) {
+          lib.paintCopy(copies, source, 3, 2, {
+            left: p.x + i * p.stepX,
+            top: p.y + j * p.stepY,
+            width: p.width,
+            height: p.height,
+            bottomLeft: p.bottomX + i * p.bottomStepX,
+            bottomWidth: p.bottomWidth,
+          });
+        }
+      }
+      const a = viaPattern.getImageData(0, 0, 40, 20).data;
+      const b = copies.getImageData(0, 0, 40, 20).data;
+      let count = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const d = Math.max(
+          Math.abs((a[i] ?? 0) - (b[i] ?? 0)),
+          Math.abs((a[i + 1] ?? 0) - (b[i + 1] ?? 0)),
+          Math.abs((a[i + 2] ?? 0) - (b[i + 2] ?? 0)),
+        );
+        if (d > 8) count++;
+      }
+      return count;
+    }, c.placement);
+
+    expect(mismatched, "pixels that differ by more than 8/255").toBe(0);
   });
 }
