@@ -159,7 +159,7 @@ One sprite's metadata within a sprite sheet — position, size, palette referenc
 | width, height | number | Sprite dimensions in pixels |
 | axisX, axisY | number | The sprite's own drawing origin (pivot) offset |
 | palette | number | Which palette (of the sheet's shared palettes) this sprite uses |
-Defined in: `src/wasm/sff-types.ts`
+Defined in: `src/wasm/types.ts`
 
 ## SpriteGroup
 All sprites sharing the same group index, as `sff` groups them.
@@ -168,7 +168,7 @@ All sprites sharing the same group index, as `sff` groups them.
 |---|---|---|
 | index | number | The group's own index |
 | sprites | Sprite[] | Every sprite in this group |
-Defined in: `src/wasm/sff-types.ts`
+Defined in: `src/wasm/types.ts`
 
 ## SpriteSheetResult
 Discriminated-union result of `loadSpriteSheet`: exactly one of `spriteGroups`/`error` is ever meaningful.
@@ -177,7 +177,7 @@ Discriminated-union result of `loadSpriteSheet`: exactly one of `spriteGroups`/`
 |---|---|
 | success | `ok: true`, `spriteGroups: SpriteGroup[]` |
 | failure | `ok: false`, `error: string` |
-Defined in: `src/wasm/sff-bridge.ts`
+Defined in: `src/wasm/bridge.ts`
 
 ## SpritePixelResult
 One decoded sprite's actual pixels, from `resolveSpritePixels` — one per request, in order, independently `ok`/error so one absent sprite in a batch doesn't fail the rest.
@@ -186,7 +186,7 @@ One decoded sprite's actual pixels, from `resolveSpritePixels` — one per reque
 |---|---|
 | success | `ok: true`, `pixels: Uint8Array`, `width: number`, `height: number` |
 | failure | `ok: false`, `error: string` |
-Defined in: `src/wasm/sff-bridge.ts`
+Defined in: `src/wasm/bridge.ts`
 
 ## DrawCommand
 One instruction in a background preview's draw plan — either a decoded sprite or a placeholder tile, at a canvas position.

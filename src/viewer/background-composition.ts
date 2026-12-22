@@ -3,7 +3,7 @@
 // sprite request collection, each independently testable. See
 // .vibe/decisions/003-background-preview-composition-and-coordinate-mapping.md
 // for the reasoning behind every formula here.
-import type { Sprite } from "../wasm/sff-types.ts";
+import type { Sprite } from "../wasm/types.ts";
 import type {
   BGAnimation,
   BGCtrlState,

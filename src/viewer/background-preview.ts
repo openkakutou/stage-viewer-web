@@ -2,19 +2,16 @@ import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import {
   type WasmBridgeOptions,
+  loadSpriteSheet as defaultLoadSpriteSheet,
   resolveAnimationFrames as defaultResolveAnimationFrames,
   resolveBGCtrlState as defaultResolveBGCtrlState,
-} from "../wasm/bridge.ts";
-import {
-  loadSpriteSheet as defaultLoadSpriteSheet,
   resolveSpritePixels as defaultResolveSpritePixels,
-} from "../wasm/sff-bridge.ts";
-import type { SffWasmBridgeOptions } from "../wasm/sff-bridge.ts";
-import type { Sprite } from "../wasm/sff-types.ts";
+} from "../wasm/bridge.ts";
 import type {
   BGAnimation,
   BGCtrlState,
   BGElement,
+  Sprite,
   SpriteRef,
   StageData,
 } from "../wasm/types.ts";
@@ -73,8 +70,8 @@ export interface BackgroundPreviewOptions {
   loadSpriteSheet?: typeof defaultLoadSpriteSheet;
   /** Decodes sprite pixels via the WASM bridge. Defaults to the real bridge; injectable for testing. */
   resolveSpritePixels?: typeof defaultResolveSpritePixels;
-  /** Forwarded to both `sff` WASM bridge calls; injectable for testing. */
-  bridgeOptions?: SffWasmBridgeOptions;
+  /** Forwarded to the sprite sheet and sprite pixel WASM bridge calls; injectable for testing. */
+  bridgeOptions?: WasmBridgeOptions;
   /** Resolves the current frame of every animated BG element, once per playback tick. Defaults to the real `stage` WASM bridge; injectable for testing. */
   resolveAnimationFrames?: typeof defaultResolveAnimationFrames;
   /** Resolves the BGCtrl controller state of the current tick, once per tick, only for a stage that has controllers. Defaults to the real `stage` WASM bridge; injectable for testing. */

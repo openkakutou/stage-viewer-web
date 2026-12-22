@@ -8,7 +8,6 @@ import type { StageFolderInputOptions } from "./input/stage-file-input.ts";
 import { appVersion } from "./version.ts";
 import { renderBackgroundPreview } from "./viewer/background-preview.ts";
 import { renderCharacteristicsPanel } from "./viewer/characteristics-panel.ts";
-import type { SffWasmBridgeOptions } from "./wasm/sff-bridge.ts";
 import type { StageData } from "./wasm/types.ts";
 
 // The app's own brand name -- a proper noun, deliberately never translated,
@@ -17,10 +16,8 @@ import type { StageData } from "./wasm/types.ts";
 const APP_TITLE = "Stage Viewer";
 
 export interface RenderAppOptions {
-  /** Forwarded to the file input's WASM bridge; injectable for testing. */
+  /** Forwarded to the file input's and the background preview's WASM bridge calls; injectable for testing. */
   bridgeOptions?: StageFolderInputOptions["bridgeOptions"];
-  /** Forwarded to the `sff` WASM bridge (background preview sprite decode); injectable for testing. */
-  sffBridgeOptions?: SffWasmBridgeOptions;
 }
 
 // `renderApp` is only ever really invoked once per page (from `mount()`),
@@ -90,7 +87,7 @@ export function renderApp(
         result.stage,
         result.sffBytes,
         {
-          bridgeOptions: options.sffBridgeOptions,
+          bridgeOptions: options.bridgeOptions,
           modelAssets: result.modelAssets,
         },
       );

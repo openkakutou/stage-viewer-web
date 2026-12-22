@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Sprite } from "../wasm/sff-types.ts";
+import type { Sprite } from "../wasm/types.ts";
 import type { BGAnimation, BGCtrlState, BGElement } from "../wasm/types.ts";
 import {
   INITIAL_PLAYBACK_STATE,

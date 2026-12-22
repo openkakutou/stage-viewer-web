@@ -215,3 +215,20 @@ export interface StageData {
 export type StageResult =
   | { ok: true; stage: StageData }
   | { ok: false; error: string };
+
+/** One sprite's metadata within a sprite sheet — position, size, palette reference. */
+export interface Sprite {
+  group: number;
+  image: number;
+  width: number;
+  height: number;
+  axisX: number;
+  axisY: number;
+  palette: number;
+}
+
+/** All sprites sharing the same group index, as `sff` groups them. */
+export interface SpriteGroup {
+  index: number;
+  sprites: Sprite[];
+}

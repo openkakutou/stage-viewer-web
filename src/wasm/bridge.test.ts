@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  loadSpriteSheet,
   loadStage,
   resetWasmBridgeForTests,
   resolveAnimationFrames,
   resolveBGCtrlState,
+  resolveSpritePixels,
 } from "./bridge.ts";
 import type { WasmBridgeOptions } from "./bridge.ts";
 
@@ -35,6 +37,21 @@ function fixture(name: string): Uint8Array {
 }
 
 const defBytes = fixture("sample.def");
+const sffBytes = fixture("v1-basic.sff");
+
+function textBytes(text: string): Uint8Array {
+  return new Uint8Array(new TextEncoder().encode(text));
+}
+
+/** Makes one export of the loaded module answer `null`, as Go does after a recovered panic. */
+function makeExportReturnNothing(name: string): void {
+  const module = (
+    globalThis as unknown as {
+      OpenKakutouStage: Record<string, (...args: unknown[]) => unknown>;
+    }
+  ).OpenKakutouStage;
+  vi.spyOn(module, name).mockReturnValue(null);
+}
 
 beforeEach(() => {
   resetWasmBridgeForTests();
@@ -367,5 +384,133 @@ describe("resolveBGCtrlState", () => {
     const result = await resolveBGCtrlState(stage, [0], testOptions);
 
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("loadSpriteSheet", () => {
+  it("returns typed sprite groups with each sprite's size and axis for a valid sheet", async () => {
+    const result = await loadSpriteSheet(sffBytes, testOptions);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.spriteGroups).toEqual([
+      {
+        index: 0,
+        sprites: [
+          {
+            group: 0,
+            image: 0,
+            width: 57,
+            height: 103,
+            axisX: 25,
+            axisY: 99,
+            palette: 0,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("returns a typed error instead of throwing when the bytes are malformed", async () => {
+    const result = await loadSpriteSheet(
+      textBytes("this is not a valid .sff file"),
+      testOptions,
+    );
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected an error result");
+    expect(result.error.length).toBeGreaterThan(0);
+  });
+});
+
+describe("resolveSpritePixels", () => {
+  it("decodes real pixel data for a valid sprite request", async () => {
+    const [result] = await resolveSpritePixels(
+      sffBytes,
+      [[0, 0]],
+      null,
+      testOptions,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.width).toBe(57);
+    expect(result.height).toBe(103);
+    expect(result.pixels.length).toBe(57 * 103 * 4);
+  });
+
+  it("reports a per-request error for a sprite absent from the sheet, without failing the whole batch", async () => {
+    const [missing, present] = await resolveSpritePixels(
+      sffBytes,
+      [
+        [9, 9],
+        [0, 0],
+      ],
+      null,
+      testOptions,
+    );
+
+    expect(missing.ok).toBe(false);
+    expect(present.ok).toBe(true);
+  });
+});
+
+describe("a module export that answers null after an internal error", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("makes loadStage return a typed error", async () => {
+    await loadStage(defBytes, testOptions);
+    makeExportReturnNothing("load");
+
+    const result = await loadStage(defBytes, testOptions);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("makes loadSpriteSheet return a typed error", async () => {
+    await loadStage(defBytes, testOptions);
+    makeExportReturnNothing("loadSpriteSheet");
+
+    const result = await loadSpriteSheet(sffBytes, testOptions);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("makes resolveAnimationFrames return a typed error", async () => {
+    await loadStage(defBytes, testOptions);
+    makeExportReturnNothing("resolveAnimationFrames");
+
+    const result = await resolveAnimationFrames([], testOptions);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("makes resolveBGCtrlState return a typed error", async () => {
+    const loaded = await loadStage(defBytes, testOptions);
+    if (!loaded.ok) throw new Error("expected ok result");
+    makeExportReturnNothing("resolveBGCtrlState");
+
+    const result = await resolveBGCtrlState(loaded.stage, [0], testOptions);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("makes resolveSpritePixels return one typed error per request", async () => {
+    await loadStage(defBytes, testOptions);
+    makeExportReturnNothing("resolveSprites");
+
+    const results = await resolveSpritePixels(
+      sffBytes,
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      null,
+      testOptions,
+    );
+
+    expect(results.map((r) => r.ok)).toEqual([false, false]);
   });
 });

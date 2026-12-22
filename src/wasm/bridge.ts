@@ -5,11 +5,18 @@
 // `Function`-executed `wasm_exec.js`, unawaited `go.run`) — see that
 // repo's `.vibe/decisions/002-wasm-bridge-loading-and-result-shape.md` for
 // the rationale, and `stage`'s own `docs/wasm.md` for this module's JS
-// contract (`{ stage, error }`, only `load` — this app is read-only, so
-// `OpenKakutouStage.save` is never called here).
+// contract (`{ stage, error }`; this app is read-only, so
+// `OpenKakutouStage.save` is never called here). The same module also
+// lists and decodes a stage's `.sff` sprite sheet (`loadSpriteSheet`,
+// `resolveSprites`), so there is a single bridge and a single instantiation.
+//
+// An export that hits an internal error can answer `null` instead of
+// its `{..., error}` object (stage backlog 042): every wrapper below turns
+// that into its usual typed error result rather than a TypeError.
 import type {
   BGAnimation,
   BGCtrlState,
+  SpriteGroup,
   SpriteRef,
   StageData,
   StageResult,
@@ -49,10 +56,38 @@ interface RawResolveBGCtrlStateResult {
   error: string | null;
 }
 
+/** The `{spriteGroups, error}` shape returned synchronously by `OpenKakutouStage.loadSpriteSheet`. */
+interface RawLoadSpriteSheetResult {
+  spriteGroups: string | null;
+  error: string | null;
+}
+
+/** The `{pixels, width, height, error}` shape returned per request by `OpenKakutouStage.resolveSprites`. */
+interface RawSpriteResult {
+  pixels: Uint8Array | null;
+  width: number;
+  height: number;
+  error: string | null;
+}
+
+// Every export may answer `null` after a recovered internal error.
 interface OpenKakutouStageGlobal {
-  load(defBytes: Uint8Array): RawLoadResult;
-  resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult;
-  resolveAnimationFrames(requestsJSON: string): RawResolveAnimationFramesResult;
+  load(defBytes: Uint8Array): RawLoadResult | null;
+  loadSpriteSheet(sffBytes: Uint8Array): RawLoadSpriteSheetResult | null;
+  resolveSprites(
+    sffBytes: Uint8Array,
+    requests: readonly (readonly [number, number])[],
+    overrideBytes: Uint8Array | null,
+  ): RawSpriteResult[] | null;
+  resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult | null;
+  resolveAnimationFrames(
+    requestsJSON: string,
+  ): RawResolveAnimationFramesResult | null;
+}
+
+/** The error text for an export that answered `null`. */
+function noResultError(exportName: string): string {
+  return `OpenKakutouStage.${exportName} returned nothing (internal error in the module)`;
 }
 
 /**
@@ -163,6 +198,9 @@ export async function loadStage(
 
   const raw = getOpenKakutouStage().load(defBytes);
 
+  if (raw === null) {
+    return { ok: false, error: noResultError("load") };
+  }
   if (raw.error !== null) {
     return { ok: false, error: raw.error };
   }
@@ -195,6 +233,9 @@ export async function resolveAnimationFrames(
     JSON.stringify(requests),
   );
 
+  if (raw === null) {
+    return { ok: false, error: noResultError("resolveAnimationFrames") };
+  }
   if (raw.error !== null) {
     return { ok: false, error: raw.error };
   }
@@ -240,6 +281,9 @@ export async function resolveBGCtrlState(
     `{"stage":${stageToJSON(stage)},"ticks":${JSON.stringify(ticks)}}`,
   );
 
+  if (raw === null) {
+    return { ok: false, error: noResultError("resolveBGCtrlState") };
+  }
   if (raw.error !== null) {
     return { ok: false, error: raw.error };
   }
@@ -252,4 +296,93 @@ export async function resolveBGCtrlState(
   }
 
   return { ok: true, states: raw.states };
+}
+
+/** One sprite sheet's metadata, or a descriptive error instead of throwing. */
+export type SpriteSheetResult =
+  | { ok: true; spriteGroups: SpriteGroup[] }
+  | { ok: false; error: string };
+
+/**
+ * Lists the sprites of a sprite sheet (size, axis, palette index; never
+ * pixels) from raw `.sff` file bytes via the `stage` WASM module's
+ * `loadSpriteSheet`, returning a typed result instead of throwing on
+ * malformed input.
+ */
+export async function loadSpriteSheet(
+  sffBytes: Uint8Array,
+  options: WasmBridgeOptions = {},
+): Promise<SpriteSheetResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().loadSpriteSheet(sffBytes);
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("loadSpriteSheet") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.spriteGroups === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.loadSpriteSheet returned neither sprite groups nor an error",
+    };
+  }
+
+  const spriteGroups = JSON.parse(raw.spriteGroups) as SpriteGroup[];
+  return { ok: true, spriteGroups };
+}
+
+/** One decoded sprite's pixels, or a descriptive error instead of throwing. */
+export type SpritePixelResult =
+  | { ok: true; pixels: Uint8Array; width: number; height: number }
+  | { ok: false; error: string };
+
+/**
+ * Decodes one or more sprites' actual on-screen pixels (flat RGBA, straight
+ * alpha) from raw `.sff` file bytes via the `stage` WASM module's
+ * `resolveSprites`. `sffBytes` is transferred once for the whole batch.
+ *
+ * `requests` is a list of `[group, image]` pairs, resolved in order — the
+ * returned array has exactly one result per request, in the same order.
+ * `overridePaletteBytes` is `null` to use each sprite's own palette (always
+ * the case for a background preview — this app never edits palettes).
+ */
+export async function resolveSpritePixels(
+  sffBytes: Uint8Array,
+  requests: readonly (readonly [number, number])[],
+  overridePaletteBytes: Uint8Array | null,
+  options: WasmBridgeOptions = {},
+): Promise<SpritePixelResult[]> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().resolveSprites(
+    sffBytes,
+    requests,
+    overridePaletteBytes,
+  );
+
+  if (raw === null) {
+    const error = noResultError("resolveSprites");
+    return requests.map((): SpritePixelResult => ({ ok: false, error }));
+  }
+
+  return raw.map((entry): SpritePixelResult => {
+    if (entry.error !== null || entry.pixels === null) {
+      return {
+        ok: false,
+        error:
+          entry.error ??
+          "OpenKakutouStage.resolveSprites returned neither pixels nor an error",
+      };
+    }
+    return {
+      ok: true,
+      pixels: entry.pixels,
+      width: entry.width,
+      height: entry.height,
+    };
+  });
 }

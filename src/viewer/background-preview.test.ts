@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
-import type {
-  SpritePixelResult,
-  SpriteSheetResult,
-} from "../wasm/sff-bridge.ts";
+import type { SpritePixelResult, SpriteSheetResult } from "../wasm/bridge.ts";
 import type {
   BGAnimation,
   BGCtrlState,

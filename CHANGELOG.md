@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The semi-transparent edges of a stage's PNG sprites are no longer darkened: sprites are decoded as Ikemen GO does. Stages also load with one module less to download.
+- An internal error of the `stage` module shows its message instead of stopping the page's action without one.
+
 ## [0.14.0] - 2026-12-10
 
 ### Fixed

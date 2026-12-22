@@ -16,8 +16,7 @@
     "test:visual": "playwright test",
     "test:visual:update": "playwright test --update-snapshots",
     "lint": "biome check --write .",
-    "wasm:download": "node scripts/download-wasm.mjs",
-    "wasm:download:sff": "node scripts/download-sff-wasm.mjs"
+    "wasm:download": "node scripts/download-wasm.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

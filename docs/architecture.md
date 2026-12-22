@@ -21,12 +21,9 @@ flowchart LR
     viewer --> wasm
     viewer -.->|dynamic import, 3D stages only| three["three + loaders\n(npm, code-split)"]
     wasm -.->|fetch + WebAssembly.instantiate| module["stage.wasm\n(public/wasm/, gitignored)"]
-    viewer -.->|fetch + WebAssembly.instantiate| sffModule["sff.wasm\n(public/wasm/sff/, gitignored)"]
-    scripts["scripts\n(download-wasm.mjs,\ndownload-sff-wasm.mjs)"] -.->|fetches at dev-setup time| module
-    scripts -.-> sffModule
+    scripts["scripts\n(download-wasm.mjs)"] -.->|fetches at dev-setup time| module
 
     style module stroke-dasharray: 5 5
-    style sffModule stroke-dasharray: 5 5
     style three stroke-dasharray: 5 5
 ```
 
@@ -73,15 +70,9 @@ flowchart LR
   `stage-editor`) is never called here. `types.ts` is the TypeScript
   mirror of the module's JSON contract (`StageData` and its nested
   shapes) — pure data types, no parsing logic.
-- **`scripts`** (`scripts/download-wasm.mjs`, `download-sff-wasm.mjs`) —
-  dev-only tooling, not part of the shipped app bundle. The first fetches a
-  pinned `stage` release's `stage.wasm` + `wasm_exec.js` into
-  `public/wasm/`; the second, a separate script (not a shared
-  parameterized one), fetches a pinned `sff` release's own `sff.wasm` +
-  `wasm_exec.js` into `public/wasm/sff/` — a distinct subdirectory, so the
-  two `wasm_exec.js` files (each only guaranteed compatible with the Go
-  toolchain version that built the `.wasm` binary shipped next to it)
-  never collide.
+- **`scripts`** (`scripts/download-wasm.mjs`) — dev-only tooling, not part
+  of the shipped app bundle. It fetches a pinned `stage` release's
+  `stage.wasm` + `wasm_exec.js` into `public/wasm/`.
 - **`viewer`** (`src/viewer/`) — the screens that show what was loaded.
   `characteristics-panel.ts` (backlog item 003) renders the loaded stage's
   name, author, camera bounds, and stage boundaries. A missing name or
@@ -200,9 +191,9 @@ front), preserving `.def` file order within a layer. See
 for the full reasoning.
 
 Sprite metadata (for axis/size, and to classify a reference valid or
-invalid) and pixel data are both fetched via `sff`'s own separate WASM
-module (see the diagram above) — `stage`'s own module has no
-sprite-metadata surface at all. A single batched `resolveSprites` call
+invalid) and pixel data both come from the `stage` WASM module
+(`loadSpriteSheet` and `resolveSprites`, through `src/wasm/bridge.ts`).
+A single batched `resolveSprites` call
 decodes every distinct sprite reference in the composition at once,
 rather than one call per element, including every frame's sprite an
 `"anim"` element's matching animation might show.

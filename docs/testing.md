@@ -19,7 +19,7 @@ A minimal `.def` fixture lives in `src/wasm/testdata/sample.def`, copied from th
 
 The stage folder input (`src/input/stage-file-input.test.ts`, and `stage-file-input-view.test.ts`'s own end-to-end cases) also runs against the real `stage.wasm` module the same way, using the same fixture plus in-test `.sff` stand-ins (their content is never decoded by this item, so arbitrary bytes exercise name resolution and byte pass-through correctly).
 
-`src/wasm/sff-bridge.test.ts` runs the same way against the real `sff.wasm` module (`public/wasm/sff/`, fetched via `npm run wasm:download:sff`), using a real `.sff` fixture (`src/wasm/testdata/v1-basic.sff`, copied from `lifebar-editor`'s own testdata) with one known sprite (group 0, image 0) — the exact metadata and pixel buffer size this fixture decodes to were obtained by running the actual module once, not derived from the mapping code under test. It also confirms a batch request mixing a present and an absent sprite reports a per-request error without failing the whole batch.
+`src/wasm/bridge.test.ts` also covers the sprite sheet calls (`loadSpriteSheet`, `resolveSpritePixels`) against the same real `stage.wasm`, using a real `.sff` fixture (`src/wasm/testdata/v1-basic.sff`, copied from `lifebar-editor`'s own testdata) with one known sprite (group 0, image 0) — the exact metadata and pixel buffer size this fixture decodes to were obtained by running the actual module once, not derived from the mapping code under test. It also confirms a batch request mixing a present and an absent sprite reports a per-request error without failing the whole batch, and that an export answering `undefined` after an internal module error becomes a typed error result for every wrapper.
 
 ## Background preview
 
@@ -33,7 +33,7 @@ A dedicated block (backlog item 013) covers the canvas actually resizing to the 
 
 ## Real-stage-corpus rendering sanity test
 
-`background-composition.corpus.test.ts` is the one test in this suite that runs the **full real pipeline** (`stage.wasm` → `sff.wasm` → `buildDrawPlan`) against a local, machine-specific corpus of real, unmodified stage folders, gated on the `STAGE_CORPUS_DIR` env var — unset ⇒ the whole `describe` block is skipped, so it never runs in CI or on another machine:
+`background-composition.corpus.test.ts` is the one test in this suite that runs the **full real pipeline** (`stage.wasm` → `buildDrawPlan`) against a local, machine-specific corpus of real, unmodified stage folders, gated on the `STAGE_CORPUS_DIR` env var — unset ⇒ the whole `describe` block is skipped, so it never runs in CI or on another machine:
 
 ```sh
 STAGE_CORPUS_DIR=~/workspace/ikemen-quick-versus/stages npm test

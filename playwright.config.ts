@@ -9,7 +9,7 @@ export default defineConfig({
     outputDir: "./test-results",
     use: { baseURL: "http://localhost:4173" },
     // Above the shared preset's implicit 5s default: each spec here loads
-    // two real WASM modules (stage + sff) through the actual folder-picker
+    // the real stage WASM module (def and sprite sheet) through the actual folder-picker
     // input and, for the 3D fixture, decodes/renders a real glTF model —
     // real work, not a stub. Seen timing out on `.background-preview__stack`
     // becoming visible under CPU contention (a `toBeVisible()` with nothing

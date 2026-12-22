@@ -1,6 +1,6 @@
 // Real-stage-corpus rendering sanity test (backlog item 010). Unlike every
 // other test in this file's neighborhood, this one runs the full real
-// pipeline (stage.wasm -> sff.wasm -> buildDrawPlan) against every `.def`
+// pipeline (stage.wasm -> buildDrawPlan) against every `.def`
 // file in a local, machine-specific corpus of real, unmodified stages —
 // gated on the same `STAGE_CORPUS_DIR` env var the sibling `stage` repo's
 // own `corpus_compat_test.go` already uses (unset => skipped, never runs in
@@ -21,10 +21,18 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadStage, resolveAnimationFrames } from "../wasm/bridge.ts";
-import { loadSpriteSheet, resolveSpritePixels } from "../wasm/sff-bridge.ts";
-import type { Sprite } from "../wasm/sff-types.ts";
-import type { BGAnimation, BGElement, SpriteRef } from "../wasm/types.ts";
+import {
+  loadSpriteSheet,
+  loadStage,
+  resolveAnimationFrames,
+  resolveSpritePixels,
+} from "../wasm/bridge.ts";
+import type {
+  BGAnimation,
+  BGElement,
+  Sprite,
+  SpriteRef,
+} from "../wasm/types.ts";
 import {
   type DrawCommand,
   type ResolvedSpritePixels,
@@ -308,20 +316,6 @@ const stageBridgeOptions = {
   fetchWasmBytes: async () =>
     new Uint8Array(readFileSync(path.join(publicWasmDir, "stage.wasm"))),
 };
-const sffWasmDir = path.resolve(
-  import.meta.dirname,
-  "..",
-  "..",
-  "public",
-  "wasm",
-  "sff",
-);
-const sffBridgeOptions = {
-  fetchWasmExecSource: async () =>
-    readFileSync(path.join(sffWasmDir, "wasm_exec.js"), "utf-8"),
-  fetchWasmBytes: async () =>
-    new Uint8Array(readFileSync(path.join(sffWasmDir, "sff.wasm"))),
-};
 
 async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
   const defBytes = new Uint8Array(readFileSync(defPath));
@@ -363,7 +357,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
     };
   }
   const sffBytes = new Uint8Array(readFileSync(sffLookup.path));
-  const sheetResult = await loadSpriteSheet(sffBytes, sffBridgeOptions);
+  const sheetResult = await loadSpriteSheet(sffBytes, stageBridgeOptions);
   if (!sheetResult.ok) {
     return {
       status: "skipped",
@@ -388,7 +382,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
     sffBytes,
     requests,
     null,
-    sffBridgeOptions,
+    stageBridgeOptions,
   );
   const pixelsByKey = new Map<string, ResolvedSpritePixels>();
   requests.forEach(([group, image], index) => {
