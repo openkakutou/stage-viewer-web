@@ -15,7 +15,9 @@
 // that into its usual typed error result rather than a TypeError.
 import type {
   BGAnimation,
+  BGBlend,
   BGCtrlState,
+  BGElement,
   SpriteGroup,
   SpriteRef,
   StageData,
@@ -50,6 +52,20 @@ interface RawResolveAnimationFramesResult {
   error: string | null;
 }
 
+/** One `{ element, animation, elapsedTicks }` request to `OpenKakutouStage.resolveBGBlends`. */
+export interface BGBlendRequest {
+  element: BGElement;
+  /** The element's action, or `null` for a layer that shows one sprite. */
+  animation: BGAnimation | null;
+  elapsedTicks: number;
+}
+
+/** The `{blends, error}` shape returned synchronously by `OpenKakutouStage.resolveBGBlends`. */
+interface RawResolveBGBlendsResult {
+  blends: BGBlend[] | null;
+  error: string | null;
+}
+
 /** The `{states, error}` shape returned synchronously by `OpenKakutouStage.resolveBGCtrlState`. */
 interface RawResolveBGCtrlStateResult {
   states: BGCtrlState[][] | null;
@@ -80,6 +96,7 @@ interface OpenKakutouStageGlobal {
     overrideBytes: Uint8Array | null,
   ): RawSpriteResult[] | null;
   resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult | null;
+  resolveBGBlends(requestsJSON: string): RawResolveBGBlendsResult | null;
   resolveAnimationFrames(
     requestsJSON: string,
   ): RawResolveAnimationFramesResult | null;
@@ -101,6 +118,11 @@ export type ResolveAnimationFramesResult =
 /** Result of the typed `resolveBGCtrlState` wrapper: one `BGCtrlState[]` per requested tick. */
 export type ResolveBGCtrlStateResult =
   | { ok: true; states: BGCtrlState[][] }
+  | { ok: false; error: string };
+
+/** Result of the typed `resolveBGBlends` wrapper: one `BGBlend` per request, in order. */
+export type ResolveBGBlendsResult =
+  | { ok: true; blends: BGBlend[] }
   | { ok: false; error: string };
 
 export interface WasmBridgeOptions {
@@ -248,6 +270,37 @@ export async function resolveAnimationFrames(
   }
 
   return { ok: true, sprites: raw.sprites };
+}
+
+/**
+ * Resolves the transparency each layer is drawn with (mode, factors, and
+ * whether palette index 0 is transparent), in one batched WASM call (see
+ * `stage`'s `docs/wasm.md`, "Resolving layer transparency"). A request's
+ * `animation` is the element's action, `null` for a layer that shows one sprite.
+ */
+export async function resolveBGBlends(
+  requests: readonly BGBlendRequest[],
+  options: WasmBridgeOptions = {},
+): Promise<ResolveBGBlendsResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().resolveBGBlends(JSON.stringify(requests));
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("resolveBGBlends") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.blends === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.resolveBGBlends returned neither blends nor an error",
+    };
+  }
+
+  return { ok: true, blends: raw.blends };
 }
 
 // The stage is serialized once per loaded stage, not once per playback tick:

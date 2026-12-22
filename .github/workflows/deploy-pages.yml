@@ -57,7 +57,7 @@ jobs:
       # — see this repo's own CLAUDE.md ("WASM dependency on stage") for
       # where that pin lives. Mirrors character-viewer-web's equivalent step.
       - name: Download stage WASM release
-        run: npm run wasm:download -- v0.25.0
+        run: npm run wasm:download -- v0.26.0
 
       - name: Test
         run: npm test

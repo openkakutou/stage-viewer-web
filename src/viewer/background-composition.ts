@@ -6,6 +6,7 @@
 import type { Sprite } from "../wasm/types.ts";
 import type {
   BGAnimation,
+  BGBlend,
   BGCtrlState,
   BGElement,
   SpriteRef,
@@ -340,6 +341,30 @@ export function stepAnimClock(
   return clock;
 }
 
+/**
+ * What a layer is drawn with until the module has answered (or when it
+ * cannot): opaque, palette index 0 transparent — how every layer was drawn
+ * before blends were read.
+ */
+export const DEFAULT_BLEND: BGBlend = {
+  mode: "none",
+  src: 255,
+  dst: 0,
+  masked: true,
+};
+
+/**
+ * Whether the blend of an element playing `animation` can change from one
+ * tick to the next: only when a frame writes a transparency of its own, since
+ * everything else the module resolves (the layer's `trans`, `alpha`, `mask`)
+ * is fixed.
+ */
+export function blendDependsOnTicks(
+  animation: BGAnimation | null | undefined,
+): boolean {
+  return (animation?.frames ?? []).some((frame) => (frame.blend ?? "") !== "");
+}
+
 /** A resolved sprite's actual decoded pixels, at its own native resolution. */
 export interface ResolvedSpritePixels {
   pixels: Uint8Array;
@@ -374,6 +399,8 @@ export type DrawCommand =
       pixelWidth: number;
       pixelHeight: number;
       pixels: Uint8Array;
+      /** How the sprite is combined with what is behind it (see `drawBlendedSprite`). */
+      blend: BGBlend;
     }
   | {
       kind: "placeholder";
@@ -438,6 +465,11 @@ export function buildDrawPlan(
    * to its start position before the stage scale and the parallax shift.
    */
   controllerStates: readonly BGCtrlState[] | null = null,
+  /**
+   * The blend of each element (`stage`'s `ResolveBGBlend`), by index in
+   * `elements`. An element without an entry is drawn with `DEFAULT_BLEND`.
+   */
+  blendByElementIndex: ReadonlyMap<number, BGBlend> = new Map(),
 ): DrawCommand[] {
   const xScale = resolveBgScale(scale.x);
   const yScale = resolveBgScale(scale.y);
@@ -550,6 +582,7 @@ export function buildDrawPlan(
       pixelWidth: resolved.width,
       pixelHeight: resolved.height,
       pixels: resolved.pixels,
+      blend: blendByElementIndex.get(elementIndex) ?? DEFAULT_BLEND,
     });
   }
   return commands;

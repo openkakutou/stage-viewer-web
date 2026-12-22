@@ -1,13 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
-import type { SpritePixelResult, SpriteSheetResult } from "../wasm/bridge.ts";
+import type {
+  BGBlendRequest,
+  SpritePixelResult,
+  SpriteSheetResult,
+} from "../wasm/bridge.ts";
 import type {
   BGAnimation,
   BGCtrlState,
   BGElement,
   StageData,
 } from "../wasm/types.ts";
+import type { DrawCommand } from "./background-composition.ts";
 import {
   type BackgroundPreviewOptions,
   renderBackgroundPreview,
@@ -1817,5 +1822,201 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     expect(options[1]?.textContent).toBe("Fenêtre de jeu");
 
     await instance.changeLanguage("en");
+  });
+});
+
+describe("renderBackgroundPreview — blended layers (backlog item 022)", () => {
+  const grade = element({
+    name: "grade",
+    layerNo: 1,
+    trans: "addalpha",
+    alpha: [156, 256],
+  });
+  const flare = element({
+    name: "flare",
+    type: "anim",
+    actionNumber: 5,
+    layerNo: 1,
+  });
+  const steady = element({
+    name: "steady",
+    type: "anim",
+    actionNumber: 6,
+    layerNo: 1,
+  });
+  const animations: Record<string, BGAnimation> = {
+    "5": {
+      frames: [
+        { sprite: { group: 0, image: 0 }, time: 10, blend: "" },
+        { sprite: { group: 0, image: 0 }, time: 10, blend: "AS128D64" },
+      ],
+      loopStart: 0,
+    },
+    "6": {
+      frames: [{ sprite: { group: 0, image: 0 }, time: 10, blend: "" }],
+      loopStart: 0,
+    },
+  };
+  const add = { mode: "add", src: 128, dst: 64, masked: true } as const;
+  const addAlpha = { mode: "add", src: 156, dst: 255, masked: true } as const;
+  const opaque = { mode: "none", src: 255, dst: 0, masked: false } as const;
+
+  function findPlayButton(root: HTMLElement): HTMLElement {
+    const button = Array.from(root.querySelectorAll("wuik-button")).find(
+      (el) => el.textContent === "Play" || el.textContent === "Pause",
+    );
+    if (!button) throw new Error("play/pause button not found");
+    return button as HTMLElement;
+  }
+
+  function stubBlends() {
+    return vi.fn(async (requests: readonly BGBlendRequest[]) => ({
+      ok: true as const,
+      blends: requests.map((r) => {
+        if (r.element.name === "grade") return addAlpha;
+        if (r.element.name === "flare" && r.elapsedTicks >= 10) return add;
+        return opaque;
+      }),
+    }));
+  }
+
+  function lastPlan(drawComposition: ReturnType<typeof vi.fn>) {
+    const calls = drawComposition.mock.calls;
+    return calls[calls.length - 1]?.[1] as DrawCommand[];
+  }
+
+  it("draws each layer with the blend the module gives for it", async () => {
+    const root = document.createElement("div");
+    const drawComposition = vi.fn();
+    const resolveBGBlends = stubBlends();
+
+    renderBackgroundPreview(
+      root,
+      stageWith([element({ name: "sky" }), grade], animations),
+      new Uint8Array(),
+      {
+        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+        resolveSpritePixels: stubResolveSpritePixels([
+          onePixelResult[0],
+        ] as SpritePixelResult[]),
+        resolveAnimationFrames: vi.fn(),
+        resolveBGBlends,
+        drawComposition,
+      },
+    );
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
+
+    const blends = lastPlan(drawComposition).map((c) =>
+      c.kind === "sprite" ? c.blend : null,
+    );
+    expect(blends).toEqual([opaque, addAlpha]);
+    const requests = resolveBGBlends.mock.calls[0]?.[0] ?? [];
+    expect(requests.map((r) => r.element.name)).toEqual(["sky", "grade"]);
+    expect(requests.map((r) => r.animation)).toEqual([null, null]);
+  });
+
+  it("follows the frames of an animated layer tick by tick, and asks once for one whose frames have no blend", async () => {
+    const root = document.createElement("div");
+    const drawComposition = vi.fn();
+    const resolveBGBlends = stubBlends();
+    const resolveAnimationFrames = vi.fn(
+      async (requests: readonly unknown[]) => ({
+        ok: true as const,
+        sprites: requests.map(() => ({ group: 0, image: 0 })),
+      }),
+    );
+    let queued: FrameRequestCallback | null = null;
+    const requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      queued = cb;
+      return 1;
+    });
+    const fire = (timestamp: number) => {
+      const cb = queued;
+      queued = null;
+      cb?.(timestamp);
+    };
+
+    renderBackgroundPreview(
+      root,
+      stageWith([flare, steady], animations),
+      new Uint8Array(),
+      {
+        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+        resolveSpritePixels: stubResolveSpritePixels([
+          onePixelResult[0],
+        ] as SpritePixelResult[]),
+        resolveAnimationFrames,
+        resolveBGBlends,
+        drawComposition,
+        requestAnimationFrame,
+        cancelAnimationFrame: vi.fn(),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
+    // Tick 0: flare is on its blend-less first frame.
+    expect(
+      lastPlan(drawComposition).map((c) =>
+        c.kind === "sprite" ? c.blend : null,
+      ),
+    ).toEqual([opaque, opaque]);
+
+    findPlayButton(root).click();
+    fire(0);
+    await vi.waitFor(() => {
+      expect(drawComposition.mock.calls.length).toBeGreaterThan(1);
+    });
+    drawComposition.mockClear();
+    fire(100);
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
+    fire(200);
+    await vi.waitFor(() => {
+      expect(drawComposition.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    // By 200 ms (12 ticks, flare's second frame) the blended frame is drawn.
+    expect(
+      lastPlan(drawComposition).map((c) =>
+        c.kind === "sprite" ? c.blend : null,
+      ),
+    ).toEqual([add, opaque]);
+    // "steady" has no blend in any frame: only its first request is ever made.
+    const steadyRequests = resolveBGBlends.mock.calls
+      .flatMap((call) => call[0])
+      .filter((r) => r.element.name === "steady");
+    expect(steadyRequests).toHaveLength(1);
+    const flareTicks = resolveBGBlends.mock.calls
+      .flatMap((call) => call[0])
+      .filter((r) => r.element.name === "flare")
+      .map((r) => r.elapsedTicks);
+    expect(flareTicks.length).toBeGreaterThan(2);
+  });
+
+  it("keeps drawing, as before blends existed, when the module cannot answer", async () => {
+    const root = document.createElement("div");
+    const drawComposition = vi.fn();
+
+    renderBackgroundPreview(root, stageWith([grade]), new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels([
+        onePixelResult[0],
+      ] as SpritePixelResult[]),
+      resolveBGBlends: vi.fn().mockRejectedValue(new Error("no module")),
+      drawComposition,
+    });
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
+
+    expect(
+      lastPlan(drawComposition).map((c) =>
+        c.kind === "sprite" ? c.blend : null,
+      ),
+    ).toEqual([{ mode: "none", src: 255, dst: 0, masked: true }]);
   });
 });

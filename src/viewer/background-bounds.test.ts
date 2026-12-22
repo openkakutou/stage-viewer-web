@@ -4,7 +4,7 @@ import {
   computeStageBoundingBox,
   translateDrawCommands,
 } from "./background-bounds.ts";
-import type { DrawCommand } from "./background-composition.ts";
+import { DEFAULT_BLEND, type DrawCommand } from "./background-composition.ts";
 
 const LOCAL_COORD_WIDTH = 320;
 const LOCAL_COORD_HEIGHT = 240;
@@ -214,6 +214,7 @@ describe("computeStageBoundingBox", () => {
         pixelWidth: 40,
         pixelHeight: 30,
         pixels: new Uint8Array(0),
+        blend: DEFAULT_BLEND,
       },
     ];
 
@@ -278,6 +279,7 @@ describe("translateDrawCommands", () => {
         pixelWidth: 40,
         pixelHeight: 30,
         pixels,
+        blend: DEFAULT_BLEND,
       },
     ];
 
@@ -294,6 +296,7 @@ describe("translateDrawCommands", () => {
         pixelWidth: 40,
         pixelHeight: 30,
         pixels,
+        blend: DEFAULT_BLEND,
       },
     ]);
   });

@@ -46,6 +46,8 @@ export interface BGdef {
 export interface BGAnimFrame {
   sprite: SpriteRef;
   time: number;
+  /** The frame's transparency field as written (`A`, `AS128D64`, `SS`...); empty when absent (stage v0.26+). */
+  blend?: string;
 }
 
 /**
@@ -81,6 +83,24 @@ export interface BGElement {
   noSprite?: boolean;
   /** True when the `.def` gave no `actionno` this element's type reads (stage v0.21+). */
   noAction?: boolean;
+  /** `trans` as written; `null` when absent (stage v0.26+). Use `resolveBGBlends` for the factors in effect. */
+  trans?: string | null;
+  /** `alpha` as written; `null` when absent (stage v0.26+). */
+  alpha?: [number, number] | null;
+  /** `mask` as written; `null` when absent (stage v0.26+). */
+  mask?: number | null;
+}
+
+/**
+ * The transparency a layer is drawn with, as `OpenKakutouStage.resolveBGBlends`
+ * returns it (stage's `ResolveBGBlend`): `src` weighs the sprite and `dst` what
+ * is behind it, both 0 to 255; `masked` is whether palette index 0 is transparent.
+ */
+export interface BGBlend {
+  mode: "none" | "add" | "sub" | "subadd";
+  src: number;
+  dst: number;
+  masked: boolean;
 }
 
 /** One `[BGCtrl <n>]` block: a timed effect on the BG elements its `ctrlIds` name. */

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Sprite } from "../wasm/types.ts";
 import type { BGAnimation, BGCtrlState, BGElement } from "../wasm/types.ts";
 import {
+  DEFAULT_BLEND,
   INITIAL_PLAYBACK_STATE,
   MAX_DELTA_MS,
   PLACEHOLDER_SIZE,
   TICK_RATE_HZ,
   advancePlayback,
+  blendDependsOnTicks,
   buildDrawPlan,
   classifyAnimationElements,
   collectSpriteRequests,
@@ -401,6 +403,7 @@ describe("buildDrawPlan", () => {
         pixelWidth: 40,
         pixelHeight: 20,
         pixels: pixels.get(spriteRequestKey(0, 0))?.pixels,
+        blend: DEFAULT_BLEND,
       },
     ]);
   });
@@ -568,6 +571,7 @@ describe("buildDrawPlan", () => {
         pixelWidth: 40,
         pixelHeight: 20,
         pixels: pixels.get(spriteRequestKey(3, 1))?.pixels,
+        blend: DEFAULT_BLEND,
       },
     ]);
   });
@@ -701,6 +705,7 @@ describe("buildDrawPlan", () => {
         pixelWidth: 40,
         pixelHeight: 20,
         pixels: pixels.get(spriteRequestKey(0, 0))?.pixels,
+        blend: DEFAULT_BLEND,
       },
     ]);
   });
@@ -749,6 +754,7 @@ describe("buildDrawPlan", () => {
         pixelWidth: 40,
         pixelHeight: 20,
         pixels: pixels.get(spriteRequestKey(3, 1))?.pixels,
+        blend: DEFAULT_BLEND,
       },
     ]);
   });
@@ -859,6 +865,7 @@ describe("buildDrawPlan", () => {
         pixelWidth: 40,
         pixelHeight: 20,
         pixels: pixels.get(spriteRequestKey(0, 0))?.pixels,
+        blend: DEFAULT_BLEND,
       },
     ]);
   });
@@ -1109,5 +1116,68 @@ describe("classifyAnimationElements with an overriding action", () => {
       kind: "resolved",
       sprite: { group: 0, image: 0 },
     });
+  });
+});
+
+describe("buildDrawPlan with blends", () => {
+  const metaByKey = new Map([["0,0", sprite()]]);
+  const pixelsByKey = new Map([
+    ["0,0", { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 }],
+  ]);
+
+  it("gives each sprite command the blend of its own element", () => {
+    const plan = buildDrawPlan(
+      [element({ name: "sky" }), element({ name: "grade" })],
+      metaByKey,
+      pixelsByKey,
+      320,
+      { x: 0, y: 0 },
+      new Map(),
+      { x: 1, y: 1 },
+      null,
+      new Map([[1, { mode: "add", src: 156, dst: 255, masked: true }]]),
+    );
+
+    expect(plan.map((c) => (c.kind === "sprite" ? c.blend : null))).toEqual([
+      DEFAULT_BLEND,
+      { mode: "add", src: 156, dst: 255, masked: true },
+    ]);
+  });
+
+  it("draws a layer whose blend is unknown opaque with palette index 0 transparent, as before blends existed", () => {
+    expect(DEFAULT_BLEND).toEqual({
+      mode: "none",
+      src: 255,
+      dst: 0,
+      masked: true,
+    });
+  });
+});
+
+describe("blendDependsOnTicks", () => {
+  const frame = (blend?: string) => ({
+    sprite: { group: 0, image: 0 },
+    time: 5,
+    blend,
+  });
+
+  it("is true when a frame of the animation has a transparency of its own", () => {
+    expect(
+      blendDependsOnTicks({
+        frames: [frame(), frame("AS64D192")],
+        loopStart: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it("is false when no frame writes one, whether the field is empty or missing", () => {
+    expect(
+      blendDependsOnTicks({ frames: [frame(""), frame()], loopStart: 0 }),
+    ).toBe(false);
+  });
+
+  it("is false without an animation", () => {
+    expect(blendDependsOnTicks(null)).toBe(false);
+    expect(blendDependsOnTicks(undefined)).toBe(false);
   });
 });

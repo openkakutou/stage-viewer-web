@@ -1,0 +1,255 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import ts from "typescript";
+
+/**
+ * Pixel checks of `drawBlendedSprite` in a real browser canvas (jsdom has no
+ * 2D context). Every expected value is worked out by hand from Ikemen GO's
+ * renderer (src/render.go renderWithBlending, @54d4148a), not from this
+ * code's own formula; see docs/blending.md for the derivations.
+ *
+ * Behind: B = (200, 100, 50), opaque. Sprite colour C = (100, 200, 40).
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const source = readFileSync(
+  path.join(here, "..", "..", "src", "viewer", "blend-draw.ts"),
+  "utf-8",
+);
+// The module is plain TypeScript with type-only imports: stripping types is
+// enough to run it in the page.
+const moduleCode = `${
+  ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText
+}\nwindow.blendDraw = { drawBlendedSprite };`;
+
+type Rgb = [number, number, number];
+interface Case {
+  name: string;
+  mode: "none" | "add" | "sub" | "subadd";
+  src: number;
+  dst: number;
+  masked: boolean;
+  sprite: [number, number, number, number];
+  expected: Rgb;
+}
+
+// "out" is each comment's hand computation; A is the sprite's alpha / 255,
+// s = src / 255, d = dst / 255.
+const cases: Case[] = [
+  // out = B * (1 - A) + C * A
+  {
+    name: "opaque sprite replaces what is behind",
+    mode: "none",
+    src: 255,
+    dst: 0,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [100, 200, 40],
+  },
+  // A = 128/255: 200*.498 + 100*.502 = 149.8; 100*.498 + 200*.502 = 150.2; 50*.498 + 40*.502 = 45.0
+  {
+    name: "half-transparent sprite mixes with what is behind",
+    mode: "none",
+    src: 255,
+    dst: 0,
+    masked: true,
+    sprite: [100, 200, 40, 128],
+    expected: [150, 150, 45],
+  },
+  // out = B + C * A = (300, 300, 90) -> clamped (255, 255, 90)
+  {
+    name: "add 255,255 adds and clamps",
+    mode: "add",
+    src: 255,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [255, 255, 90],
+  },
+  // out = B + C * A * s, A = 128/255 and s = 1: (250.2, 200.4, 70.1)
+  {
+    name: "add with a half-transparent sprite adds half of it",
+    mode: "add",
+    src: 255,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 128],
+    expected: [250, 200, 70],
+  },
+  // out = B + C * s, s = 128/255 = .502: (250.2, 200.4, 70.1)
+  {
+    name: "addalpha 128 (src 128, dst 255) adds half",
+    mode: "add",
+    src: 128,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [250, 200, 70],
+  },
+  // out = B * (1 - A) + C * A * s = C * s: (50.2, 100.4, 20.1)
+  {
+    name: "src 128, dst 0 is half-opaque over black",
+    mode: "add",
+    src: 128,
+    dst: 0,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [50, 100, 20],
+  },
+  // out = B * d + C, d = 128/255 = .502 (add1): (100.4, 50.2, 25.1) + (100, 200, 40) = (200.4, 250.2, 65.1)
+  {
+    name: "add1 (src 255, dst 128) darkens what is behind by half before adding",
+    mode: "add",
+    src: 255,
+    dst: 128,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [200, 250, 65],
+  },
+  // out = B * (1 - A * (1 - d)) + C * A * s with A = 1, s = .392, d = .196: B * .196 + C * .392
+  // = (39.2, 19.6, 9.8) + (39.2, 78.4, 15.7) = (78.4, 98, 25.5)
+  {
+    name: "src 100, dst 50 darkens and adds",
+    mode: "add",
+    src: 100,
+    dst: 50,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [78, 98, 25],
+  },
+  // out = max(0, B - C * A) = (100, -100 -> 0, 10)
+  {
+    name: "sub 255,255 subtracts and stops at 0",
+    mode: "sub",
+    src: 255,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [100, 0, 10],
+  },
+  // s = 100/255 = .392: (200 - 39.2, 100 - 78.4, 50 - 15.7) = (160.8, 21.6, 34.3)
+  {
+    name: "sub 100,255 subtracts a part of it",
+    mode: "sub",
+    src: 100,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [161, 22, 34],
+  },
+  // A = .502: (200 - 50.2, 100 - 100.4 -> 0, 50 - 20.1) = (149.8, 0, 29.9)
+  {
+    name: "sub with a half-transparent sprite",
+    mode: "sub",
+    src: 255,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 128],
+    expected: [150, 0, 30],
+  },
+  // out = max(0, B - mean(C)) + C, mean(C) = 113.33: (86.7, 0, 0) + (100, 200, 40) = (186.7, 200, 40)
+  {
+    name: "subadd 255,255 subtracts the grey of the sprite then adds it",
+    mode: "subadd",
+    src: 255,
+    dst: 255,
+    masked: true,
+    sprite: [100, 200, 40, 255],
+    expected: [187, 200, 40],
+  },
+  // Index 0 (0,0,0,0): masked leaves what is behind
+  {
+    name: "masked palette index 0 leaves what is behind",
+    mode: "none",
+    src: 255,
+    dst: 0,
+    masked: true,
+    sprite: [0, 0, 0, 0],
+    expected: [200, 100, 50],
+  },
+  // Unmasked: Ikemen GO forces alpha 1, the pixel is its colour times its alpha: black
+  {
+    name: "unmasked palette index 0 is drawn black",
+    mode: "none",
+    src: 255,
+    dst: 0,
+    masked: false,
+    sprite: [0, 0, 0, 0],
+    expected: [0, 0, 0],
+  },
+  // Unmasked add of a transparent pixel adds black: nothing
+  {
+    name: "unmasked palette index 0 adds nothing",
+    mode: "add",
+    src: 255,
+    dst: 255,
+    masked: false,
+    sprite: [0, 0, 0, 0],
+    expected: [200, 100, 50],
+  },
+  // Unmasked half-transparent PNG pixel: colour times alpha, opaque: (50.2, 100.4, 20.1)
+  {
+    name: "unmasked half-transparent pixel is its premultiplied colour, opaque",
+    mode: "none",
+    src: 255,
+    dst: 0,
+    masked: false,
+    sprite: [100, 200, 40, 128],
+    expected: [50, 100, 20],
+  },
+];
+
+for (const c of cases) {
+  test(`pixel: ${c.name}`, async ({ page }) => {
+    await page.setContent("<canvas id=c width=1 height=1></canvas>");
+    await page.addScriptTag({ type: "module", content: moduleCode });
+    await page.waitForFunction(() => "blendDraw" in window);
+
+    const pixel = await page.evaluate((input) => {
+      const canvas = document.getElementById("c") as HTMLCanvasElement;
+      const ctx = canvas.getContext("2d", {
+        willReadFrequently: true,
+      }) as CanvasRenderingContext2D;
+      ctx.fillStyle = "rgb(200,100,50)";
+      ctx.fillRect(0, 0, 1, 1);
+      const draw = (
+        window as unknown as {
+          blendDraw: { drawBlendedSprite: (...args: unknown[]) => void };
+        }
+      ).blendDraw.drawBlendedSprite;
+      draw(ctx, {
+        kind: "sprite",
+        elementIndex: 0,
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+        pixelWidth: 1,
+        pixelHeight: 1,
+        pixels: new Uint8Array(input.sprite),
+        blend: {
+          mode: input.mode,
+          src: input.src,
+          dst: input.dst,
+          masked: input.masked,
+        },
+      });
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }, c);
+
+    expect(pixel[3]).toBe(255);
+    for (let i = 0; i < 3; i++) {
+      // Canvas stores premultiplied 8-bit colour: one level of rounding per pass.
+      expect(
+        Math.abs((pixel[i] as number) - (c.expected[i] as number)),
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+}

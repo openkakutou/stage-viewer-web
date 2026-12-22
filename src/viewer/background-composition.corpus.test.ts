@@ -34,6 +34,7 @@ import type {
   SpriteRef,
 } from "../wasm/types.ts";
 import {
+  DEFAULT_BLEND,
   type DrawCommand,
   type ResolvedSpritePixels,
   buildDrawPlan,
@@ -168,6 +169,7 @@ describe("isDrawBoundsNonsensical", () => {
       pixelWidth: 240,
       pixelHeight: 180,
       pixels: new Uint8Array(0),
+      blend: DEFAULT_BLEND,
     };
 
     expect(
@@ -190,6 +192,7 @@ describe("isDrawBoundsNonsensical", () => {
       pixelWidth: 427,
       pixelHeight: 400,
       pixels: new Uint8Array(0),
+      blend: DEFAULT_BLEND,
     };
 
     expect(
@@ -212,6 +215,7 @@ describe("isDrawBoundsNonsensical", () => {
       pixelWidth: 2048,
       pixelHeight: 1024,
       pixels: new Uint8Array(0),
+      blend: DEFAULT_BLEND,
     };
 
     expect(
@@ -233,6 +237,7 @@ describe("isDrawBoundsNonsensical", () => {
       pixelWidth: 2000,
       pixelHeight: 200,
       pixels: new Uint8Array(0),
+      blend: DEFAULT_BLEND,
     };
 
     expect(

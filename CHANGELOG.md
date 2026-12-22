@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stages with blended layers (colour grading, fog, light, lens flares) are no longer drawn with every layer opaque: each layer is drawn with its `trans` (add, subtract...) and `alpha`, as Ikemen GO draws it, an animated layer's frames included, and a layer's `mask` decides whether the sprite's colour 0 is transparent. Otherworldly Forest and Church Beach, which used to be covered by their colour grading, now show their scene. Uses stage v0.26.0.
 - The semi-transparent edges of a stage's PNG sprites are no longer darkened: sprites are decoded as Ikemen GO does. Stages also load with one module less to download.
 - An internal error of the `stage` module shows its message instead of stopping the page's action without one.
 

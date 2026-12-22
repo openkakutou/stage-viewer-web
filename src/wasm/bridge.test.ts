@@ -6,6 +6,7 @@ import {
   loadStage,
   resetWasmBridgeForTests,
   resolveAnimationFrames,
+  resolveBGBlends,
   resolveBGCtrlState,
   resolveSpritePixels,
 } from "./bridge.ts";
@@ -108,6 +109,10 @@ describe("loadStage", () => {
       // A parallax element reads spriteno, not actionno.
       noSprite: false,
       noAction: true,
+      // No trans, alpha or mask written: all absent (stage v0.26).
+      trans: null,
+      alpha: null,
+      mask: null,
     });
   });
 
@@ -167,8 +172,8 @@ describe("loadStage", () => {
     });
     expect(result.stage.animations?.["200"]).toEqual({
       frames: [
-        { sprite: { group: 0, image: 0 }, time: 10 },
-        { sprite: { group: 0, image: 1 }, time: 5 },
+        { sprite: { group: 0, image: 0 }, time: 10, blend: "" },
+        { sprite: { group: 0, image: 1 }, time: 5, blend: "" },
       ],
       loopStart: 0,
     });
@@ -384,6 +389,138 @@ describe("resolveBGCtrlState", () => {
     const result = await resolveBGCtrlState(stage, [0], testOptions);
 
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("resolveBGBlends", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const blendDef = [
+    "[BGDef]",
+    "spr = stage0.sff",
+    "",
+    "[BG grade]",
+    "type = normal",
+    "spriteno = 0,0",
+    "layerno = 1",
+    "trans = addalpha",
+    "alpha = 156,256",
+    "",
+    "[BG plain]",
+    "type = normal",
+    "spriteno = 0,0",
+    "",
+    "[BG flare]",
+    "type = anim",
+    "actionno = 5",
+    "layerno = 1",
+    "",
+    "[Begin Action 5]",
+    "0,0, 0,0, 10",
+    "0,1, 0,0, 10, , AS128D64",
+    "",
+  ].join("\n");
+
+  async function blendStage() {
+    const result = await loadStage(textBytes(blendDef), testOptions);
+    if (!result.ok) throw new Error("expected ok result");
+    return result.stage;
+  }
+
+  it("gives the factors in effect for a layer, a plain layer and the frames of an animated one, in order", async () => {
+    const stage = await blendStage();
+    const [grade, plain, flare] = stage.elements ?? [];
+    if (!grade || !plain || !flare) throw new Error("expected 3 elements");
+    const flareAnimation = stage.animations?.["5"] ?? null;
+
+    const result = await resolveBGBlends(
+      [
+        { element: grade, animation: null, elapsedTicks: 0 },
+        { element: plain, animation: null, elapsedTicks: 0 },
+        { element: flare, animation: flareAnimation, elapsedTicks: 0 },
+        { element: flare, animation: flareAnimation, elapsedTicks: 12 },
+      ],
+      testOptions,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    // addalpha 156,256: dst is clamped to 255 (stage.go:425-433).
+    expect(result.blends[0]).toEqual({
+      mode: "add",
+      src: 156,
+      dst: 255,
+      masked: true,
+    });
+    // A static sprite without mask is drawn opaque, palette index 0 included.
+    expect(result.blends[1]).toEqual({
+      mode: "none",
+      src: 255,
+      dst: 0,
+      masked: false,
+    });
+    expect(result.blends[2]).toEqual({
+      mode: "none",
+      src: 255,
+      dst: 0,
+      masked: true,
+    });
+    // Frame 2 says AS128D64: add, 128 + 64 is not 256.
+    expect(result.blends[3]).toEqual({
+      mode: "add",
+      src: 128,
+      dst: 64,
+      masked: true,
+    });
+  });
+
+  it("returns a typed error when the module reports one", async () => {
+    await loadStage(defBytes, testOptions);
+    const module = (
+      globalThis as unknown as {
+        OpenKakutouStage: Record<string, (...args: unknown[]) => unknown>;
+      }
+    ).OpenKakutouStage;
+    vi.spyOn(module, "resolveBGBlends").mockReturnValue({
+      blends: null,
+      error: "bad request",
+    });
+
+    const result = await resolveBGBlends([], testOptions);
+
+    expect(result).toEqual({ ok: false, error: "bad request" });
+  });
+
+  it("returns a typed error when the module returns neither blends nor an error", async () => {
+    await loadStage(defBytes, testOptions);
+    const module = (
+      globalThis as unknown as {
+        OpenKakutouStage: Record<string, (...args: unknown[]) => unknown>;
+      }
+    ).OpenKakutouStage;
+    vi.spyOn(module, "resolveBGBlends").mockReturnValue({
+      blends: null,
+      error: null,
+    });
+
+    const result = await resolveBGBlends([], testOptions);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("returns a typed error when the export answers null after an internal error", async () => {
+    await loadStage(defBytes, testOptions);
+    makeExportReturnNothing("resolveBGBlends");
+
+    const result = await resolveBGBlends([], testOptions);
+
+    expect(result).toEqual({
+      ok: false,
+      error:
+        "OpenKakutouStage.resolveBGBlends returned nothing (internal error in the module)",
+    });
   });
 });
 

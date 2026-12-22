@@ -1,20 +1,45 @@
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import {
+  type BGBlendRequest,
   type WasmBridgeOptions,
   loadSpriteSheet as defaultLoadSpriteSheet,
   resolveAnimationFrames as defaultResolveAnimationFrames,
+  resolveBGBlends as defaultResolveBGBlends,
   resolveBGCtrlState as defaultResolveBGCtrlState,
   resolveSpritePixels as defaultResolveSpritePixels,
 } from "../wasm/bridge.ts";
 import type {
   BGAnimation,
+  BGBlend,
   BGCtrlState,
   BGElement,
   Sprite,
   SpriteRef,
   StageData,
 } from "../wasm/types.ts";
+import {
+  computeStageBoundingBox,
+  translateDrawCommands,
+} from "./background-bounds.ts";
+import {
+  type AnimClock,
+  type AnimationFrameStatus,
+  DEFAULT_BLEND,
+  type DrawCommand,
+  INITIAL_PLAYBACK_STATE,
+  type PlaybackState,
+  type ResolvedSpritePixels,
+  advancePlayback,
+  blendDependsOnTicks,
+  buildDrawPlan,
+  classifyAnimationElements,
+  collectSpriteRequests,
+  resolveElementAction,
+  resolveLocalCoordSize,
+  spriteRequestKey,
+  stepAnimClock,
+} from "./background-composition.ts";
 // BG element browser + background preview renderer (backlog item 004): a
 // side list of every configured BG element next to a composed, live
 // canvas preview — the first pixel-level rendering feature in this app.
@@ -37,26 +62,7 @@ import type {
 // consultation: this scene already uses placeholders/errors as part of its
 // visual vocabulary, so a subtractive highlight would read as another
 // layer failing rather than a selection).
-import {
-  computeStageBoundingBox,
-  translateDrawCommands,
-} from "./background-bounds.ts";
-import {
-  type AnimClock,
-  type AnimationFrameStatus,
-  type DrawCommand,
-  INITIAL_PLAYBACK_STATE,
-  type PlaybackState,
-  type ResolvedSpritePixels,
-  advancePlayback,
-  buildDrawPlan,
-  classifyAnimationElements,
-  collectSpriteRequests,
-  resolveElementAction,
-  resolveLocalCoordSize,
-  spriteRequestKey,
-  stepAnimClock,
-} from "./background-composition.ts";
+import { drawBlendedSprite } from "./blend-draw.ts";
 import {
   type ModelPreviewOptions,
   renderModelPreview as defaultRenderModelPreview,
@@ -74,6 +80,8 @@ export interface BackgroundPreviewOptions {
   bridgeOptions?: WasmBridgeOptions;
   /** Resolves the current frame of every animated BG element, once per playback tick. Defaults to the real `stage` WASM bridge; injectable for testing. */
   resolveAnimationFrames?: typeof defaultResolveAnimationFrames;
+  /** Resolves the transparency each layer is drawn with (its blend factors and mask). Defaults to the real `stage` WASM bridge; injectable for testing. */
+  resolveBGBlends?: typeof defaultResolveBGBlends;
   /** Resolves the BGCtrl controller state of the current tick, once per tick, only for a stage that has controllers. Defaults to the real `stage` WASM bridge; injectable for testing. */
   resolveBGCtrlState?: typeof defaultResolveBGCtrlState;
   /** Forwarded to `resolveAnimationFrames` and `resolveBGCtrlState`; injectable for testing. */
@@ -322,6 +330,7 @@ export function renderBackgroundPreview(
     globalThis.cancelAnimationFrame.bind(globalThis);
   const resolveAnimationFramesFn =
     options.resolveAnimationFrames ?? defaultResolveAnimationFrames;
+  const resolveBGBlendsFn = options.resolveBGBlends ?? defaultResolveBGBlends;
   const resolveBGCtrlStateFn =
     options.resolveBGCtrlState ?? defaultResolveBGCtrlState;
   const hasControllers = (loadedStage.bgCtrlDefs ?? []).length > 0;
@@ -347,6 +356,12 @@ export function renderBackgroundPreview(
   // The controllers' state of the tick last resolved, one entry per element;
   // `null` without controllers or when that tick's resolution failed.
   let controllerStates: readonly BGCtrlState[] | null = null;
+  // The blend each drawn element has at the tick last resolved; an element
+  // missing from it is drawn with `DEFAULT_BLEND`.
+  let blendByElementIndex: ReadonlyMap<number, BGBlend> = new Map();
+  // The elements whose blend never changes, once resolved for an action:
+  // `index:action` keys.
+  const settledBlendKeys = new Set<string>();
   let animClocks = initialAnimClocks();
   let previousTick = 0;
   // The controller states of the next `CONTROLLER_WINDOW_TICKS` ticks, from
@@ -387,6 +402,7 @@ export function renderBackgroundPreview(
       animationStatusByElementIndex,
       { x: loadedStage.bgDef.xScale, y: loadedStage.bgDef.yScale },
       controllerStates,
+      blendByElementIndex,
     );
 
     let width: number;
@@ -613,6 +629,71 @@ export function renderBackgroundPreview(
       spriteMetaByKey,
       actionByElementIndex,
     );
+
+    await resolveBlendsForCurrentTick(
+      tick,
+      actionByElementIndex,
+      requestable.map((entry) => entry.index),
+      new Map(requestable.map((entry) => [entry.index, entry.elapsedTicks])),
+    );
+  }
+
+  // Asks the module for the blend of every drawn layer that has none yet, and
+  // again at each tick for an animated layer whose frames write a
+  // transparency of their own: the others cannot change, so are asked once
+  // (per action, for an animated one). A failure keeps what was resolved
+  // before, as `resolveAnimationFrames` does.
+  async function resolveBlendsForCurrentTick(
+    tick: number,
+    actionByElementIndex: ReadonlyMap<number, number>,
+    animatedWithAction: readonly number[],
+    elapsedByElementIndex: ReadonlyMap<number, number>,
+  ): Promise<void> {
+    const entries: { index: number; settledKey: string | null }[] = [];
+    const requests: BGBlendRequest[] = [];
+    elements.forEach((element, index) => {
+      if (
+        element.type !== "normal" &&
+        element.type !== "parallax" &&
+        element.type !== "anim"
+      ) {
+        return;
+      }
+      const action = actionByElementIndex.get(index) ?? element.actionNumber;
+      const animation =
+        element.type === "anim" && animatedWithAction.includes(index)
+          ? (loadedStage.animations?.[String(action)] ?? null)
+          : null;
+      const settledKey = blendDependsOnTicks(animation)
+        ? null
+        : `${index}:${animation === null ? "-" : action}`;
+      if (settledKey !== null && settledBlendKeys.has(settledKey)) return;
+      entries.push({ index, settledKey });
+      requests.push({
+        element,
+        animation,
+        elapsedTicks: elapsedByElementIndex.get(index) ?? tick,
+      });
+    });
+    if (requests.length === 0) return;
+
+    try {
+      const result = await resolveBGBlendsFn(
+        requests,
+        options.stageBridgeOptions,
+      );
+      if (!result.ok) return;
+      const next = new Map(blendByElementIndex);
+      entries.forEach((entry, i) => {
+        const blend = result.blends[i];
+        if (!blend) return;
+        next.set(entry.index, blend);
+        if (entry.settledKey !== null) settledBlendKeys.add(entry.settledKey);
+      });
+      blendByElementIndex = next;
+    } catch {
+      // The module could not answer this tick: the blends resolved before are kept.
+    }
   }
 
   async function tick(timestamp: number): Promise<void> {
@@ -909,6 +990,24 @@ function resetViewportToFit(viewport: HTMLElement): void {
 }
 
 /**
+ * With a 3D model behind the canvas, a blend has nothing of its own to read
+ * (the model is another element, composited by the page), so the layer is
+ * drawn source-over; its mask is kept.
+ * shortcut: a blended layer over a 3D stage is drawn plain; upgrade when a
+ * real 3D stage has one.
+ */
+function withoutBlendOver3dLayer(
+  command: Extract<DrawCommand, { kind: "sprite" }>,
+  hasModelLayer: boolean,
+): Extract<DrawCommand, { kind: "sprite" }> {
+  if (!hasModelLayer) return command;
+  return {
+    ...command,
+    blend: { ...DEFAULT_BLEND, masked: command.blend.masked },
+  };
+}
+
+/**
  * Draws every command in `plan` onto `canvas`, in order (back to front —
  * `plan` is already sorted by `buildDrawPlan`), then outlines the selected
  * element's bounds on top, if any. `getContext("2d")` returning `null` (a
@@ -942,7 +1041,7 @@ export function defaultDrawComposition(
 
   for (const command of plan) {
     if (command.kind === "sprite") {
-      drawSprite(ctx, command);
+      drawBlendedSprite(ctx, withoutBlendOver3dLayer(command, hasModelLayer));
     } else {
       drawPlaceholder(ctx, command);
     }
@@ -950,52 +1049,6 @@ export function defaultDrawComposition(
 
   const selected = plan.find((c) => c.elementIndex === selectedElementIndex);
   if (selected) drawSelectionOutline(ctx, selected);
-}
-
-/**
- * Draws a resolved sprite command's decoded pixels onto `ctx`. When its
- * drawn size (`width`/`height`, already scaled by the stage's `xScale`/
- * `yScale` per backlog item 009) matches the buffer's own native size
- * (`pixelWidth`/`pixelHeight` — the default, unscaled case) this draws
- * exactly as before: a direct `putImageData` blit, byte-for-byte identical
- * to pre-item-009 output. Only when the drawn size actually differs does
- * this go through an offscreen canvas so `drawImage` can resample the
- * buffer to the scaled size — `putImageData` itself has no scaling
- * capability. `imageSmoothingEnabled = false` keeps pixel-art sprites
- * crisp under a non-1:1 scale rather than blurred by bilinear filtering.
- */
-function drawSprite(
-  ctx: CanvasRenderingContext2D,
-  command: Extract<DrawCommand, { kind: "sprite" }>,
-): void {
-  const imageData = new ImageData(
-    new Uint8ClampedArray(command.pixels),
-    command.pixelWidth,
-    command.pixelHeight,
-  );
-
-  if (
-    command.width === command.pixelWidth &&
-    command.height === command.pixelHeight
-  ) {
-    ctx.putImageData(imageData, command.x, command.y);
-    return;
-  }
-
-  const source = document.createElement("canvas");
-  source.width = command.pixelWidth;
-  source.height = command.pixelHeight;
-  const sourceCtx = source.getContext("2d");
-  // No `canvas` npm package under this project's pinned jsdom (see
-  // docs/testing.md) — a real browser always provides this context; the
-  // scaled draw path is verified there, not in this project's unit tests.
-  if (!sourceCtx) return;
-  sourceCtx.putImageData(imageData, 0, 0);
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(source, command.x, command.y, command.width, command.height);
-  ctx.restore();
 }
 
 function drawPlaceholder(
