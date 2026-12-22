@@ -28,7 +28,7 @@ npm update
 Download a specific version of the `stage` library's WebAssembly build (needed to load a stage):
 
 ```sh
-npm run wasm:download -- v0.28.1
+npm run wasm:download -- v0.29.0
 ```
 <!-- vibe:end:install -->
 

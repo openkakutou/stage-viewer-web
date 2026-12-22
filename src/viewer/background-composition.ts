@@ -252,36 +252,6 @@ export function resolveElementAction(
 }
 
 /**
- * An element's animation clock: the animation time is `tick - baseTick`.
- * `action` is the action being played, to detect a switch.
- */
-export interface AnimClock {
-  action: number;
-  baseTick: number;
-}
-
-/**
- * Advances an element's animation clock from `previousTick` to `tick`.
- * Switching action restarts the animation at `tick`. A disabled element
- * does not step its animation in Ikemen GO (stage.go:2102, `if b.enabled
- * && canStep`), so the base tick moves forward by the ticks spent
- * disabled and the animation resumes where it stopped.
- */
-export function stepAnimClock(
-  clock: AnimClock,
-  action: number,
-  enabled: boolean,
-  tick: number,
-  previousTick: number,
-): AnimClock {
-  if (action !== clock.action) return { action, baseTick: tick };
-  if (!enabled) {
-    return { action, baseTick: clock.baseTick + (tick - previousTick) };
-  }
-  return clock;
-}
-
-/**
  * What a layer is drawn with until the module has answered (or when it
  * cannot): opaque, palette index 0 transparent — how every layer was drawn
  * before blends were read.

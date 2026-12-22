@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  closeStage,
   loadSpriteSheet,
   loadStage,
+  openStage,
   placeBGElements,
+  placeBGElementsOf,
   resetWasmBridgeForTests,
   resolveAnimationFrames,
   resolveBGBlends,
@@ -739,62 +742,6 @@ describe("placeBGElements", () => {
     expect(result.placements[1]?.drawn).toBe(false);
   });
 
-  it("does not send the stage's animations, which the module does not read to place layers, yet places the same", async () => {
-    const stage = await placeStage();
-    const animated = {
-      ...stage,
-      animations: {
-        "5": {
-          frames: [
-            {
-              sprite: { group: 0, image: 0 },
-              time: 10,
-              offsetX: 0,
-              offsetY: 0,
-              flipH: false,
-              flipV: false,
-            },
-          ],
-          loopStart: 0,
-        },
-      },
-    };
-    const module = (
-      globalThis as unknown as {
-        OpenKakutouStage: Record<string, (json: string) => unknown>;
-      }
-    ).OpenKakutouStage;
-    const direct = JSON.parse(
-      JSON.stringify(
-        module.placeBGElements(
-          JSON.stringify({
-            stage: animated,
-            tick: 3,
-            camera: { x: 40, y: 0, zoom: 1 },
-            view: { width: 320, height: 240 },
-            sprites: [sprite, sprite],
-          }),
-        ),
-      ),
-    );
-    const spy = vi.spyOn(module, "placeBGElements");
-
-    const result = await placeBGElements(
-      animated,
-      3,
-      { x: 40, y: 0, zoom: 1 },
-      { width: 320, height: 240 },
-      [sprite, sprite],
-      testOptions,
-    );
-
-    if (!result.ok) throw new Error(result.error);
-    const sent = JSON.parse(spy.mock.calls[0]?.[0] as string);
-    expect(sent.stage.animations).toBeNull();
-    expect(sent.stage.elements).toHaveLength(2);
-    expect(result.placements).toEqual(direct.placements);
-  });
-
   it("returns the frame's offset and flips from resolveAnimationFrames", async () => {
     const result = await resolveAnimationFrames(
       [
@@ -827,6 +774,145 @@ describe("placeBGElements", () => {
       flipH: true,
       flipV: false,
     });
+  });
+});
+
+describe("a stage opened once", () => {
+  const openDef = [
+    "[StageInfo]",
+    "localcoord = 320,240",
+    "zoffset = 200",
+    "",
+    "[BGDef]",
+    "spr = stage0.sff",
+    "",
+    "[BG near]",
+    "type = normal",
+    "spriteno = 0,0",
+    "start = 10,20",
+    "",
+    "[BG mover]",
+    "type = normal",
+    "spriteno = 0,0",
+    "start = 10,100",
+    "id = 5",
+    "",
+    "[BGCtrlDef moving]",
+    "ctrlID = 5",
+    "",
+    "[BGCtrl step]",
+    "type = posadd",
+    "time = 0,1000",
+    "x = 2",
+    "",
+  ].join("\n");
+  const sprite = {
+    width: 100,
+    height: 50,
+    axisX: 50,
+    axisY: 30,
+    offsetX: 0,
+    offsetY: 0,
+    flipH: false,
+    flipV: false,
+  };
+  const camera = { x: 0, y: 0, zoom: 1 };
+  const view = { width: 320, height: 240 };
+
+  async function openedStage() {
+    const loaded = await loadStage(textBytes(openDef), testOptions);
+    if (!loaded.ok) throw new Error(loaded.error);
+    return loaded.stage;
+  }
+
+  it("places the layers as the stage sent whole is placed, at a tick the controllers moved them", async () => {
+    const stage = await openedStage();
+    const opened = await openStage(stage, testOptions);
+    if (!opened.ok) throw new Error(opened.error);
+
+    const viaHandle = await placeBGElementsOf(
+      opened.handle,
+      30,
+      camera,
+      view,
+      [sprite, sprite],
+      testOptions,
+    );
+    const whole = await placeBGElements(
+      stage,
+      30,
+      camera,
+      view,
+      [sprite, sprite],
+      testOptions,
+    );
+
+    if (!viaHandle.ok) throw new Error(viaHandle.error);
+    if (!whole.ok) throw new Error(whole.error);
+    expect(viaHandle.placements).toEqual(whole.placements);
+    // Worked by hand: posadd 2 on each of the 31 ticks 0..30 moves "mover"
+    // from x = 160 + 10 - 50 = 120 to 120 + 62 = 182; "near" has no controller.
+    expect(viaHandle.placements[0]?.x).toBe(120);
+    expect(viaHandle.placements[1]?.x).toBe(182);
+    expect((await closeStage(opened.handle, testOptions)).ok).toBe(true);
+  });
+
+  it("goes back in time: a tick before the last one placed gives what it gave the first time", async () => {
+    const stage = await openedStage();
+    const opened = await openStage(stage, testOptions);
+    if (!opened.ok) throw new Error(opened.error);
+    const place = async (tick: number) => {
+      const result = await placeBGElementsOf(
+        opened.handle,
+        tick,
+        camera,
+        view,
+        [sprite, sprite],
+        testOptions,
+      );
+      if (!result.ok) throw new Error(result.error);
+      return result.placements[1]?.x;
+    };
+
+    const first = await place(10);
+    await place(40);
+    const back = await place(10);
+    const restart = await place(0);
+
+    expect(first).toBe(120 + 2 * 11);
+    expect(back).toBe(first);
+    expect(restart).toBe(120 + 2);
+    await closeStage(opened.handle, testOptions);
+  });
+
+  it("frees the handle: a second close and a placement on it are typed errors", async () => {
+    const stage = await openedStage();
+    const opened = await openStage(stage, testOptions);
+    if (!opened.ok) throw new Error(opened.error);
+
+    const first = await closeStage(opened.handle, testOptions);
+    const second = await closeStage(opened.handle, testOptions);
+    const placed = await placeBGElementsOf(
+      opened.handle,
+      0,
+      camera,
+      view,
+      [sprite, sprite],
+      testOptions,
+    );
+
+    expect(first.ok).toBe(true);
+    expect(second).toMatchObject({ ok: false });
+    expect(placed).toMatchObject({ ok: false });
+  });
+
+  it("returns the animation's elapsed ticks from resolveBGCtrlState", async () => {
+    const stage = await openedStage();
+
+    const result = await resolveBGCtrlState(stage, [0, 7], testOptions);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.states[1]?.[0]).toMatchObject({ animElapsed: 7 });
   });
 });
 

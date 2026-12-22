@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Playing a stage is faster: the stage is given to the `stage` module once instead of at every tick (the layers of Otherworldly Forest are placed in about 1.5 ms instead of 18 ms, those of EXShadowPokemonGym in 1.6 ms instead of 43 ms, and Pokemon Gym no longer stops for over a second when playback passes a second boundary). Uses stage v0.29.0.
+
 ### Fixed
 
 - The preview now draws every layer where Ikemen GO draws it (the `stage` module places them, stage v0.28.1): stages made for a higher resolution, with a drawing scale, with zoom settings, with sloped floors and walls, with mirrored or shifted animation frames, with a window cutting a layer or with repeating layers are no longer drawn too large, too low or flat, and sprites that are linked to another one (Otherworldly Forest) are drawn. The "Game window" view shows what the game shows at the start of a round. The "Overview" shows everything the game's camera can reach, from the ground up: centred on the stage's camera bounds and zoomed out until the bounds plus one screen fit the width, with the ground at the bottom (the sky of a very tall stage is cut at the top).

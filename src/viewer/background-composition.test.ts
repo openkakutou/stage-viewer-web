@@ -24,7 +24,6 @@ import {
   sortElementsForComposition,
   spriteInfoByElement,
   spriteRequestKey,
-  stepAnimClock,
 } from "./background-composition.ts";
 
 function sprite(overrides: Partial<Sprite> = {}): Sprite {
@@ -368,6 +367,7 @@ function ctrlState(overrides: Partial<BGCtrlState> = {}): BGCtrlState {
     offsetX: 0,
     offsetY: 0,
     animAction: -1,
+    animElapsed: 0,
     ...overrides,
   };
 }
@@ -391,33 +391,6 @@ describe("resolveElementAction", () => {
     expect(
       resolveElementAction(torch, ctrlState({ animAction: 999 }), animations),
     ).toBe(200);
-  });
-});
-
-describe("stepAnimClock", () => {
-  it("keeps the same base tick while the action is unchanged", () => {
-    expect(
-      stepAnimClock({ action: 200, baseTick: 0 }, 200, true, 12, 11),
-    ).toEqual({ action: 200, baseTick: 0 });
-  });
-
-  it("restarts from the current tick when the action changes", () => {
-    expect(
-      stepAnimClock({ action: 200, baseTick: 0 }, 300, true, 30, 29),
-    ).toEqual({ action: 300, baseTick: 30 });
-  });
-
-  it("restarts at the current tick on an action change even while the element is disabled", () => {
-    expect(
-      stepAnimClock({ action: 200, baseTick: 3 }, 300, false, 14, 10),
-    ).toEqual({ action: 300, baseTick: 14 });
-  });
-
-  it("freezes the animation while the element is disabled by pushing the base tick forward", () => {
-    // 4 ticks elapsed disabled: the animation must resume where it stopped.
-    expect(
-      stepAnimClock({ action: 200, baseTick: 3 }, 200, false, 14, 10),
-    ).toEqual({ action: 200, baseTick: 7 });
   });
 });
 

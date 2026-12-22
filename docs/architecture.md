@@ -228,15 +228,25 @@ differ, cut to the clip rectangle, with the layer's blend. A `.def` whose
 
 ## Animated BG playback
 
-The camera is panned by a simulated amount that moves once per tick, as the
-game's camera does (`CAMERA_PAN_SPEED_PX_PER_TICK`), and the module is asked
-for the placements at each tick, not computed here. The playback clock
-(`PlaybackState`/`advancePlayback`) advances from real elapsed time, not "one
-rendered frame = one tick", clamped to a maximum per-step delta so a
-backgrounded/throttled tab resuming can't make playback jump ahead. Because
-the module parses the whole stage at each call, the preview does not ask again
-for the same tick, camera and sprites, and sends the stage without its
-`animations` (placement does not read them).
+The camera is panned by a simulated amount (`CAMERA_PAN_SPEED_PX_PER_TICK`)
+and the module is asked for the placements at each tick, not computed here. The
+playback clock (`PlaybackState`/`advancePlayback`) advances from real elapsed
+time, not "one rendered frame = one tick", clamped to a maximum per-step delta
+so a backgrounded/throttled tab resuming can't make playback jump ahead.
+
+The stage is given to the module once (`openStage`, backlog item 025), at the
+first placement, and placed by handle (`placeBGElementsOf`, sprites as an
+`Int32Array`): sending the whole stage at every tick cost 18 ms a call on
+Otherworldly Forest and 43 ms on EXShadowPokemonGym, where a tick lasts 16.7 ms.
+The preview frees the handle (`closeStage`) when it ends, when another stage
+replaces it and when the module was still opening the stage at that moment.
+The module keeps the controllers played up to the last tick placed, so playing
+costs one tick of simulation a frame and a tick back (Reset) starts again from
+tick 0 inside the module. The animation frames follow the `animElapsed` the
+module gives with the controllers' state; the state is asked for (in windows of
+60 ticks, `resolveBGCtrlState`) only for a stage with a controller that
+switches an animation or enables an element, since the others (visible,
+position, speed, sine) are applied by the module when it places the layers.
 
 An `"anim"` element's current frame is resolved once per tick via a
 single batched call to the `stage` WASM module's own

@@ -82,6 +82,23 @@ interface RawPlaceBGElementsResult {
   error: string | null;
 }
 
+/** The `{handle, error}` shape returned synchronously by `OpenKakutouStage.openStage`. */
+interface RawOpenStageResult {
+  handle: number | null;
+  error: string | null;
+}
+
+/** The `{placementsJSON, error}` shape returned synchronously by `OpenKakutouStage.placeBGElementsOf`. */
+interface RawPlaceBGElementsOfResult {
+  placementsJSON: string | null;
+  error: string | null;
+}
+
+/** The `{error}` shape returned synchronously by `OpenKakutouStage.closeStage`. */
+interface RawCloseStageResult {
+  error: string | null;
+}
+
 /** The `{spriteGroups, error}` shape returned synchronously by `OpenKakutouStage.loadSpriteSheet`. */
 interface RawLoadSpriteSheetResult {
   spriteGroups: string | null;
@@ -108,6 +125,13 @@ interface OpenKakutouStageGlobal {
   resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult | null;
   resolveBGBlends(requestsJSON: string): RawResolveBGBlendsResult | null;
   placeBGElements(requestJSON: string): RawPlaceBGElementsResult | null;
+  openStage(stageJSON: string): RawOpenStageResult | null;
+  placeBGElementsOf(
+    handle: number,
+    requestJSON: string,
+    sprites: Int32Array,
+  ): RawPlaceBGElementsOfResult | null;
+  closeStage(handle: number): RawCloseStageResult | null;
   resolveAnimationFrames(
     requestsJSON: string,
   ): RawResolveAnimationFramesResult | null;
@@ -140,6 +164,14 @@ export type ResolveBGBlendsResult =
 export type PlaceBGElementsResult =
   | { ok: true; placements: BGPlacement[] }
   | { ok: false; error: string };
+
+/** Result of the typed `openStage` wrapper: the handle the module keeps the stage under. */
+export type OpenStageResult =
+  | { ok: true; handle: number }
+  | { ok: false; error: string };
+
+/** Result of the typed `closeStage` wrapper. */
+export type CloseStageResult = { ok: true } | { ok: false; error: string };
 
 export interface WasmBridgeOptions {
   /** Fetches `wasm_exec.js`'s source text. Defaults to `fetch(DEFAULT_WASM_EXEC_URL)`. */
@@ -332,25 +364,6 @@ function stageToJSON(stage: StageData): string {
   return json;
 }
 
-// `placeBGElements` runs every tick of the preview and the module parses the
-// whole request each time, so it is sent the stage without its animations (the
-// biggest part of a stage with many frames; measured 63 ms to 3 ms per call on
-// JB Jungle): placement reads the elements, the camera bounds and the
-// controllers, and takes the sprite each element shows from `sprites`.
-// shortcut: relies on the module not reading `animations` to place layers
-// (stage v0.28.1, bg_place.go); upgrade by a handle the module keeps the parsed
-// stage in, if it offers one.
-const placementJSONCache = new WeakMap<StageData, string>();
-
-function stageForPlacementToJSON(stage: StageData): string {
-  let json = placementJSONCache.get(stage);
-  if (json === undefined) {
-    json = JSON.stringify({ ...stage, animations: null });
-    placementJSONCache.set(stage, json);
-  }
-  return json;
-}
-
 /**
  * Resolves what the stage's BGCtrl controllers make of every BG element at
  * each requested tick, in one batched WASM call (see `stage`'s
@@ -492,7 +505,7 @@ export async function placeBGElements(
   await ensureGoRuntimeReady(options);
 
   const raw = getOpenKakutouStage().placeBGElements(
-    `{"stage":${stageForPlacementToJSON(stage)},"tick":${JSON.stringify(tick)},"camera":${JSON.stringify(camera)},"view":${JSON.stringify(view)},"sprites":${JSON.stringify(sprites)}}`,
+    `{"stage":${stageToJSON(stage)},"tick":${JSON.stringify(tick)},"camera":${JSON.stringify(camera)},"view":${JSON.stringify(view)},"sprites":${JSON.stringify(sprites)}}`,
   );
 
   if (raw === null) {
@@ -510,4 +523,115 @@ export async function placeBGElements(
   }
 
   return { ok: true, placements: raw.placements };
+}
+
+/**
+ * Gives the module a stage once (see `stage`'s `docs/wasm.md`, "Placing the
+ * layers of a stage given once"), so placing its layers at a tick does not send
+ * it again. The module keeps it until `closeStage`: a caller that replaces or
+ * ends the stage must close the handle.
+ */
+export async function openStage(
+  stage: StageData,
+  options: WasmBridgeOptions = {},
+): Promise<OpenStageResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().openStage(stageToJSON(stage));
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("openStage") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.handle === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.openStage returned neither a handle nor an error",
+    };
+  }
+
+  return { ok: true, handle: raw.handle };
+}
+
+/** The 8 integers per element `placeBGElementsOf` reads: the fields of `BGSpriteInfo`, flips as 0 or 1. */
+function spritesToInt32Array(sprites: readonly BGSpriteInfo[]): Int32Array {
+  const fields = new Int32Array(sprites.length * 8);
+  sprites.forEach((sprite, index) => {
+    fields.set(
+      [
+        sprite.width,
+        sprite.height,
+        sprite.axisX,
+        sprite.axisY,
+        sprite.offsetX,
+        sprite.offsetY,
+        sprite.flipH ? 1 : 0,
+        sprite.flipV ? 1 : 0,
+      ],
+      index * 8,
+    );
+  });
+  return fields;
+}
+
+/**
+ * `placeBGElements` for a stage opened with `openStage`: the same placements,
+ * one per element in element order. A tick before the last one placed, or a
+ * jump, is allowed (the module plays the controllers again from tick 0).
+ */
+export async function placeBGElementsOf(
+  handle: number,
+  tick: number,
+  camera: BGCamera,
+  view: BGView,
+  sprites: readonly BGSpriteInfo[],
+  options: WasmBridgeOptions = {},
+): Promise<PlaceBGElementsResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().placeBGElementsOf(
+    handle,
+    JSON.stringify({ tick, camera, view }),
+    spritesToInt32Array(sprites),
+  );
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("placeBGElementsOf") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.placementsJSON === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.placeBGElementsOf returned neither placements nor an error",
+    };
+  }
+
+  return {
+    ok: true,
+    placements: JSON.parse(raw.placementsJSON) as BGPlacement[],
+  };
+}
+
+/** Frees a stage opened with `openStage`; its handle is unknown after, so a second close is an error. */
+export async function closeStage(
+  handle: number,
+  options: WasmBridgeOptions = {},
+): Promise<CloseStageResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().closeStage(handle);
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("closeStage") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  return { ok: true };
 }

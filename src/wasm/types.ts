@@ -215,6 +215,8 @@ export interface BGCtrlState {
   offsetY: number;
   /** Action number set by an `anim` controller, `-1` when the element's own action applies. */
   animAction: number;
+  /** The ticks the element's animation has played (restarts on an `anim` switch, frozen while disabled): what `resolveAnimationFrames` is given (stage v0.29+). */
+  animElapsed: number;
 }
 
 /** The box the camera's own position is clamped to (`[Camera]` bounds). */

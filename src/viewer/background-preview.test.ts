@@ -22,14 +22,22 @@ import {
   renderBackgroundPreview,
 } from "./background-preview.ts";
 
-// The module's `placeBGElements` is replaced by a fake that puts each element
+// The module's `placeBGElementsOf` is replaced by a fake that puts each element
 // at its start plus the camera, so these tests are about what the preview asks
 // the module (tick, camera, view, sprites) and draws from its answer; the real
 // module's placement is tested in `stage` and in background-composition.corpus.test.ts.
+// `openStage` hands out handles and the fake finds the stage it was opened with;
+// `placeBGElements` stays the name of the fake placement, called with that stage.
 const placeBGElements = vi.hoisted(() => vi.fn());
+const openStage = vi.hoisted(() => vi.fn());
+const closeStage = vi.hoisted(() => vi.fn());
+const placeBGElementsOf = vi.hoisted(() => vi.fn());
+const openedStages = vi.hoisted(() => new Map<number, unknown>());
 vi.mock("../wasm/bridge.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../wasm/bridge.ts")>()),
-  placeBGElements,
+  openStage,
+  closeStage,
+  placeBGElementsOf,
 }));
 
 function fakePlacement(overrides: Partial<BGPlacement> = {}): BGPlacement {
@@ -99,6 +107,40 @@ function moduleHidingBetween10And20(
 beforeEach(() => {
   placeBGElements.mockReset();
   placeBGElements.mockImplementation(fakeModule);
+  openedStages.clear();
+  let nextHandle = 1;
+  openStage.mockReset();
+  openStage.mockImplementation((stage: unknown) => {
+    const handle = nextHandle++;
+    openedStages.set(handle, stage);
+    return Promise.resolve({ ok: true, handle });
+  });
+  placeBGElementsOf.mockReset();
+  placeBGElementsOf.mockImplementation(
+    (
+      handle: number,
+      tick: number,
+      camera: unknown,
+      view: unknown,
+      sprites: unknown,
+    ) => {
+      if (!openedStages.has(handle)) {
+        return Promise.resolve({ ok: false, error: "unknown handle" });
+      }
+      return placeBGElements(
+        openedStages.get(handle),
+        tick,
+        camera,
+        view,
+        sprites,
+      );
+    },
+  );
+  closeStage.mockReset();
+  closeStage.mockImplementation((handle: number) => {
+    openedStages.delete(handle);
+    return Promise.resolve({ ok: true });
+  });
 });
 
 function element(overrides: Partial<BGElement> = {}): BGElement {
@@ -542,6 +584,7 @@ describe("renderBackgroundPreview", () => {
           offsetX: 0,
           offsetY: 0,
           animAction: -1,
+          animElapsed: 0,
           ...overrides,
         };
       }
@@ -554,8 +597,15 @@ describe("renderBackgroundPreview", () => {
         frames: [{ sprite: { group: 0, image: 1 }, time: 10 }],
         loopStart: 0,
       };
+      // A group with a controller that switches an animation: the states of
+      // the controllers are asked for only then.
       const controllerDefs = [
-        { name: "g", ctrlIds: null, loopTime: 0, controllers: [] },
+        {
+          name: "g",
+          ctrlIds: null,
+          loopTime: 0,
+          controllers: [{ type: "anim", ctrlIds: null, time: 0 }],
+        },
       ];
 
       async function renderControlled(options: {
@@ -791,7 +841,10 @@ describe("renderBackgroundPreview", () => {
         Promise.resolve({
           ok: true,
           states: ticks.map((tick) => [
-            state({ animAction: tick >= 10 ? 300 : -1 }),
+            state({
+              animAction: tick >= 10 ? 300 : -1,
+              animElapsed: tick >= 10 ? tick - 10 : tick,
+            }),
           ]),
         });
 
@@ -868,7 +921,10 @@ describe("renderBackgroundPreview", () => {
             Promise.resolve({
               ok: true,
               states: ticks.map((tick) => [
-                state({ enabled: !(tick >= 10 && tick < 20) }),
+                state({
+                  enabled: !(tick >= 10 && tick < 20),
+                  animElapsed: tick < 10 ? tick : tick < 20 ? 9 : tick - 10,
+                }),
               ]),
             }),
           ),
@@ -880,9 +936,8 @@ describe("renderBackgroundPreview", () => {
           await fireFrame(raf, drawComposition, k * FRAME_MS);
         }
 
-        // Frames at ticks 0, 5, 11, 17, 23, 29, 35; disabled for ticks 10..19,
-        // each of which pushes the base tick forward by one: 11 - 2, 17 - 8,
-        // 23 - 10, ...
+        // Frames at ticks 0, 5, 11, 17, 23, 29, 35; the module counts nothing
+        // for the disabled ticks 10..19: 9, 9, then 13, 19, 25.
         const elapsed = requestsOf(resolveAnimationFrames)
           .slice(1)
           .map((r) => r?.elapsedTicks);
@@ -898,7 +953,10 @@ describe("renderBackgroundPreview", () => {
             Promise.resolve({
               ok: true,
               states: ticks.map((tick) => [
-                state({ animAction: tick >= 8 ? 300 : -1 }),
+                state({
+                  animAction: tick >= 8 ? 300 : -1,
+                  animElapsed: tick >= 8 ? tick - 8 : tick,
+                }),
               ]),
             }),
           ),
@@ -928,7 +986,12 @@ describe("renderBackgroundPreview", () => {
           resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
             Promise.resolve({
               ok: true,
-              states: ticks.map((tick) => [state({ enabled: tick !== 8 })]),
+              states: ticks.map((tick) => [
+                state({
+                  enabled: tick !== 8,
+                  animElapsed: tick < 8 ? tick : tick - 1,
+                }),
+              ]),
             }),
           ),
           resolveAnimationFrames,
@@ -1112,7 +1175,9 @@ describe("renderBackgroundPreview", () => {
           resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
             Promise.resolve({
               ok: true,
-              states: ticks.map((tick) => [state({ enabled: tick < 10 })]),
+              states: ticks.map((tick) => [
+                state({ enabled: tick < 10, animElapsed: Math.min(tick, 9) }),
+              ]),
             }),
           ),
           resolveAnimationFrames,
@@ -1493,57 +1558,236 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
     });
   });
 
-  it("asks the module again only when the tick, the camera or the sprites changed: not for a frame still inside the same tick", async () => {
-    const root = document.createElement("div");
-    const drawComposition = vi.fn();
-    let queued: FrameRequestCallback | null = null;
-    const requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
-      queued = cb;
-      return 1;
-    });
-    const fire = (timestamp: number) => {
-      const cb = queued;
-      queued = null;
-      cb?.(timestamp);
-    };
-    renderBackgroundPreview(
-      root,
-      stageWithBounds([element()]),
-      new Uint8Array(),
-      {
+  describe("the stage given once to the module (backlog item 025)", () => {
+    function raf() {
+      let queued: FrameRequestCallback | null = null;
+      return {
+        requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+          queued = cb;
+          return 1;
+        }),
+        cancelAnimationFrame: vi.fn(),
+        fire(timestamp: number) {
+          const cb = queued;
+          queued = null;
+          cb?.(timestamp);
+        },
+      };
+    }
+
+    function render(
+      root: HTMLElement,
+      stage: StageData,
+      extra: Partial<BackgroundPreviewOptions> = {},
+    ) {
+      const drawComposition = vi.fn();
+      renderBackgroundPreview(root, stage, new Uint8Array(), {
         loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
         resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
         drawComposition,
-        requestAnimationFrame,
-        cancelAnimationFrame: vi.fn(),
-      },
-    );
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalled();
-    });
-    const afterLoad = placeBGElements.mock.calls.length;
+        ...extra,
+      });
+      return drawComposition;
+    }
 
-    findPlayButton(root).click();
-    drawComposition.mockClear();
-    fire(0);
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(1);
-    });
-    // 5 ms is 0.3 of a tick: still tick 0, the camera has not moved.
-    fire(5);
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(2);
-    });
-    expect(placeBGElements.mock.calls.length).toBe(afterLoad);
+    it("opens the stage once and places its layers by handle, however many ticks are played", async () => {
+      const root = document.createElement("div");
+      const frames = raf();
+      const stage = stageWithBounds([element()]);
+      const drawComposition = render(root, stage, {
+        requestAnimationFrame: frames.requestAnimationFrame,
+        cancelAnimationFrame: frames.cancelAnimationFrame,
+      });
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalled();
+      });
 
-    // 40 ms in is tick 2: the module is asked, with the camera panned 4 pixels.
-    fire(40);
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(3);
+      findPlayButton(root).click();
+      for (const timestamp of [0, 40, 80, 120]) {
+        drawComposition.mockClear();
+        frames.fire(timestamp);
+        await vi.waitFor(() => {
+          expect(drawComposition).toHaveBeenCalledTimes(1);
+        });
+      }
+
+      expect(openStage).toHaveBeenCalledTimes(1);
+      expect(openStage.mock.calls[0]?.[0]).toBe(stage);
+      // Placed on the handle the module gave, at the successive ticks.
+      expect(
+        placeBGElements.mock.calls.every((call) => call[0] === stage),
+      ).toBe(true);
+      expect(placeBGElements.mock.calls.map((call) => call[1])).toEqual([
+        0, 0, 2, 4, 7,
+      ]);
     });
-    expect(placeBGElements.mock.calls.length).toBe(afterLoad + 1);
-    expect(placeBGElements.mock.calls.at(-1)?.[1]).toBe(2);
-    expect(placeBGElements.mock.calls.at(-1)?.[2].x).toBe(4);
+
+    it("frees the module's stage when another stage replaces it, and opens the new one", async () => {
+      const root = document.createElement("div");
+      const first = render(root, stageWithBounds([element()]));
+      await vi.waitFor(() => {
+        expect(first).toHaveBeenCalled();
+      });
+      expect(openedStages.size).toBe(1);
+      const handle = openStage.mock.results.length;
+
+      const second = render(root, stageWithBounds([element()]));
+
+      expect(closeStage).toHaveBeenCalledWith(handle, undefined);
+      await vi.waitFor(() => {
+        expect(second).toHaveBeenCalled();
+      });
+      expect(openStage).toHaveBeenCalledTimes(2);
+      expect([...openedStages.keys()]).toEqual([2]);
+    });
+
+    it("frees the module's stage when the preview is cleared", async () => {
+      const root = document.createElement("div");
+      const drawComposition = render(root, stageWithBounds([element()]));
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalled();
+      });
+
+      renderBackgroundPreview(root, null, null);
+
+      expect(closeStage).toHaveBeenCalledTimes(1);
+      expect(openedStages.size).toBe(0);
+    });
+
+    it("does not place on a handle it has freed: a late Reset of the replaced preview asks the module nothing", async () => {
+      const root = document.createElement("div");
+      const drawComposition = render(root, stageWithBounds([element()]));
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalled();
+      });
+      const reset = Array.from(root.querySelectorAll("wuik-button")).find(
+        (el) => el.textContent === "Reset",
+      ) as HTMLElement;
+      renderBackgroundPreview(root, null, null);
+      placeBGElementsOf.mockClear();
+
+      reset.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(placeBGElementsOf).not.toHaveBeenCalled();
+    });
+
+    it("frees a stage the module was still opening when it was replaced, and never places on it", async () => {
+      const root = document.createElement("div");
+      let answerOpen: (value: unknown) => void = () => {};
+      openStage.mockImplementationOnce((stage: unknown) => {
+        return new Promise((resolve) => {
+          answerOpen = () => {
+            openedStages.set(9, stage);
+            resolve({ ok: true, handle: 9 });
+          };
+        });
+      });
+      render(root, stageWithBounds([element()]));
+      await vi.waitFor(() => {
+        expect(openStage).toHaveBeenCalledTimes(1);
+      });
+
+      renderBackgroundPreview(root, null, null);
+      answerOpen(undefined);
+
+      await vi.waitFor(() => {
+        expect(closeStage).toHaveBeenCalledWith(9, undefined);
+      });
+      expect(openedStages.size).toBe(0);
+      expect(placeBGElements).not.toHaveBeenCalled();
+    });
+
+    it("draws nothing and frees nothing when the module cannot open the stage, and goes on after it", async () => {
+      const root = document.createElement("div");
+      openStage.mockResolvedValueOnce({ ok: false, error: "bad stage" });
+      const drawComposition = render(root, stageWithBounds([element()]));
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalled();
+      });
+      expect(drawComposition.mock.calls.at(-1)?.[1]).toEqual([]);
+
+      renderBackgroundPreview(root, null, null);
+
+      expect(closeStage).not.toHaveBeenCalled();
+    });
+
+    it("places again from tick 0 on Reset, after playing past it", async () => {
+      const root = document.createElement("div");
+      const frames = raf();
+      const drawComposition = render(root, stageWithBounds([element()]), {
+        requestAnimationFrame: frames.requestAnimationFrame,
+        cancelAnimationFrame: frames.cancelAnimationFrame,
+      });
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalled();
+      });
+      findPlayButton(root).click();
+      drawComposition.mockClear();
+      frames.fire(0);
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalledTimes(1);
+      });
+      frames.fire(100);
+      await vi.waitFor(() => {
+        expect(placeBGElements.mock.calls.at(-1)?.[1]).toBe(6);
+      });
+
+      const reset = Array.from(root.querySelectorAll("wuik-button")).find(
+        (el) => el.textContent === "Reset",
+      ) as HTMLElement;
+      reset.click();
+
+      await vi.waitFor(() => {
+        expect(placeBGElements.mock.calls.at(-1)?.[1]).toBe(0);
+      });
+      expect(openStage).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the module for the controllers' state only when a controller switches an animation or enables an element", async () => {
+      const root = document.createElement("div");
+      const resolveBGCtrlState = vi.fn();
+      const stage = {
+        ...stageWith([element({ type: "anim", actionNumber: 200 })], {
+          "200": {
+            frames: [{ sprite: { group: 0, image: 0 }, time: 10 }],
+            loopStart: 0,
+          },
+        }),
+        bgCtrlDefs: [
+          {
+            name: "g",
+            ctrlIds: null,
+            loopTime: 0,
+            controllers: [
+              { type: "visible", ctrlIds: null, time: 0 },
+              { type: "posadd", ctrlIds: null, time: 0 },
+            ],
+          },
+        ],
+      };
+      const resolveAnimationFrames = vi.fn().mockResolvedValue({
+        ok: true,
+        sprites: [{ group: 0, image: 0 }],
+      });
+      const drawComposition = render(root, stage, {
+        resolveBGCtrlState:
+          resolveBGCtrlState as BackgroundPreviewOptions["resolveBGCtrlState"],
+        resolveAnimationFrames:
+          resolveAnimationFrames as BackgroundPreviewOptions["resolveAnimationFrames"],
+      });
+      await vi.waitFor(() => {
+        expect(drawComposition).toHaveBeenCalled();
+      });
+
+      expect(resolveBGCtrlState).not.toHaveBeenCalled();
+      expect(resolveAnimationFrames.mock.calls[0]?.[0]).toEqual([
+        {
+          animation: stage.animations?.["200"],
+          elapsedTicks: 0,
+        },
+      ]);
+    });
   });
 
   it("re-fits the viewport once on load, but not again on a playback tick whose visible extent is unchanged", async () => {
