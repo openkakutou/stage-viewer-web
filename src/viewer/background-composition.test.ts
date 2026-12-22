@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Sprite } from "../wasm/types.ts";
-import type { BGAnimation, BGCtrlState, BGElement } from "../wasm/types.ts";
+import type {
+  BGAnimation,
+  BGCtrlState,
+  BGElement,
+  BGPlacement,
+} from "../wasm/types.ts";
 import {
   DEFAULT_BLEND,
   INITIAL_PLAYBACK_STATE,
@@ -12,14 +17,13 @@ import {
   buildDrawPlan,
   classifyAnimationElements,
   collectSpriteRequests,
-  computeSpriteTopLeft,
-  resolveBgScale,
+  placementBox,
   resolveElementAction,
   resolveLocalCoordSize,
-  resolveParallaxPosition,
+  scalePlacement,
   sortElementsForComposition,
+  spriteInfoByElement,
   spriteRequestKey,
-  stageXToCanvasX,
   stepAnimClock,
 } from "./background-composition.ts";
 
@@ -62,29 +66,6 @@ function animation(overrides: Partial<BGAnimation> = {}): BGAnimation {
     ...overrides,
   };
 }
-
-describe("resolveParallaxPosition", () => {
-  it("returns the raw start position when the camera hasn't moved", () => {
-    expect(resolveParallaxPosition(10, 20, 0.5, 0.8, 0, 0)).toEqual({
-      x: 10,
-      y: 20,
-    });
-  });
-
-  it("offsets by camera movement scaled by each axis's own delta ratio", () => {
-    expect(resolveParallaxPosition(10, 20, 0.5, 0.8, 100, 100)).toEqual({
-      x: 10 + 100 * 0.5,
-      y: 20 + 100 * 0.8,
-    });
-  });
-
-  it("does not move at all when delta is zero on both axes", () => {
-    expect(resolveParallaxPosition(10, 20, 0, 0, 500, 500)).toEqual({
-      x: 10,
-      y: 20,
-    });
-  });
-});
 
 describe("advancePlayback", () => {
   it("advances cameraX and elapsedTicksExact in proportion to real elapsed time, at the fixed tick rate", () => {
@@ -218,30 +199,6 @@ describe("classifyAnimationElements", () => {
   });
 });
 
-describe("stageXToCanvasX", () => {
-  it("maps stage x=0 to the horizontal center of the local coordinate width", () => {
-    expect(stageXToCanvasX(0, 320)).toBe(160);
-  });
-
-  it("maps a negative stage x to the left of center", () => {
-    expect(stageXToCanvasX(-100, 320)).toBe(60);
-  });
-
-  it("maps a positive stage x to the right of center", () => {
-    expect(stageXToCanvasX(100, 320)).toBe(260);
-  });
-});
-
-describe("computeSpriteTopLeft", () => {
-  it("offsets the configured position by the sprite's own axis so the axis lands exactly on it", () => {
-    expect(computeSpriteTopLeft(100, 50, 25, 99)).toEqual({ x: 75, y: -49 });
-  });
-
-  it("is a no-op offset when the sprite has no axis (0,0)", () => {
-    expect(computeSpriteTopLeft(10, 20, 0, 0)).toEqual({ x: 10, y: 20 });
-  });
-});
-
 describe("sortElementsForComposition", () => {
   it("draws layer 0 (behind) before layer 1 (in front)", () => {
     const back = element({ name: "back", layerNo: 0 });
@@ -368,528 +325,6 @@ describe("collectSpriteRequests", () => {
   });
 });
 
-describe("buildDrawPlan", () => {
-  const localCoordWidth = 320;
-
-  it("places a resolved sprite's top-left offset by its own axis, mapped to canvas X", () => {
-    const el = element({
-      startX: 10,
-      startY: 20,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(0, 0),
-        sprite({ axisX: 5, axisY: 5, width: 40, height: 20 }),
-      ],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(0, 0),
-        { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
-      ],
-    ]);
-
-    const plan = buildDrawPlan([el], meta, pixels, localCoordWidth);
-
-    expect(plan).toEqual([
-      {
-        kind: "sprite",
-        elementIndex: 0,
-        x: stageXToCanvasX(10 - 5, localCoordWidth),
-        y: 20 - 5,
-        width: 40,
-        height: 20,
-        pixelWidth: 40,
-        pixelHeight: 20,
-        pixels: pixels.get(spriteRequestKey(0, 0))?.pixels,
-        blend: DEFAULT_BLEND,
-      },
-    ]);
-  });
-
-  it("orders commands back-to-front by layer, preserving file order within a layer", () => {
-    const front = element({
-      name: "front",
-      layerNo: 1,
-      sprite: { group: 0, image: 0 },
-    });
-    const back = element({
-      name: "back",
-      layerNo: 0,
-      sprite: { group: 1, image: 0 },
-    });
-    const meta = new Map([
-      [spriteRequestKey(0, 0), sprite()],
-      [spriteRequestKey(1, 0), sprite()],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(0, 0),
-        { pixels: new Uint8Array(1), width: 40, height: 20 },
-      ],
-      [
-        spriteRequestKey(1, 0),
-        { pixels: new Uint8Array(1), width: 40, height: 20 },
-      ],
-    ]);
-
-    const plan = buildDrawPlan([front, back], meta, pixels, localCoordWidth);
-
-    // back (layer 0, elementIndex 1) drawn before front (layer 1, elementIndex 0).
-    expect(plan.map((c) => c.elementIndex)).toEqual([1, 0]);
-  });
-
-  it("draws a fixed-size placeholder, centered on the raw position, for a reference absent from the sheet", () => {
-    const el = element({
-      startX: 100,
-      startY: 50,
-      sprite: { group: 9, image: 9 },
-    });
-
-    const plan = buildDrawPlan([el], new Map(), new Map(), localCoordWidth);
-
-    expect(plan).toEqual([
-      {
-        kind: "placeholder",
-        elementIndex: 0,
-        x: stageXToCanvasX(100, localCoordWidth) - PLACEHOLDER_SIZE / 2,
-        y: 50 - PLACEHOLDER_SIZE / 2,
-        width: PLACEHOLDER_SIZE,
-        height: PLACEHOLDER_SIZE,
-      },
-    ]);
-  });
-
-  it("draws a placeholder sized/positioned from real metadata when pixels failed to resolve despite a valid reference", () => {
-    const el = element({
-      startX: 0,
-      startY: 0,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(0, 0),
-        sprite({ axisX: 10, axisY: 10, width: 40, height: 20 }),
-      ],
-    ]);
-
-    const plan = buildDrawPlan([el], meta, new Map(), localCoordWidth);
-
-    expect(plan).toEqual([
-      {
-        kind: "placeholder",
-        elementIndex: 0,
-        x: stageXToCanvasX(-10, localCoordWidth),
-        y: -10,
-        width: 40,
-        height: 20,
-      },
-    ]);
-  });
-
-  it("draws a fixed placeholder for an anim element with no animation status provided (no matching block)", () => {
-    const el = element({
-      type: "anim",
-      actionNumber: 5,
-      startX: 100,
-      startY: 50,
-    });
-
-    const plan = buildDrawPlan([el], new Map(), new Map(), localCoordWidth);
-
-    expect(plan).toEqual([
-      {
-        kind: "placeholder",
-        elementIndex: 0,
-        x: stageXToCanvasX(100, localCoordWidth) - PLACEHOLDER_SIZE / 2,
-        y: 50 - PLACEHOLDER_SIZE / 2,
-        width: PLACEHOLDER_SIZE,
-        height: PLACEHOLDER_SIZE,
-      },
-    ]);
-  });
-
-  it("draws nothing at all for an anim element currently resolved to the blank sentinel — not an error", () => {
-    const el = element({ type: "anim", actionNumber: 5 });
-    const statuses = new Map<number, { kind: "blank" }>([
-      [0, { kind: "blank" }],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      new Map(),
-      new Map(),
-      localCoordWidth,
-      { x: 0, y: 0 },
-      statuses,
-    );
-
-    expect(plan).toEqual([]);
-  });
-
-  it("draws the resolved sprite for an anim element whose current frame resolves within the sheet", () => {
-    const el = element({
-      type: "anim",
-      actionNumber: 5,
-      startX: 10,
-      startY: 20,
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(3, 1),
-        sprite({ axisX: 5, axisY: 5, width: 40, height: 20 }),
-      ],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(3, 1),
-        { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
-      ],
-    ]);
-    const statuses = new Map([
-      [0, { kind: "resolved" as const, sprite: { group: 3, image: 1 } }],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      meta,
-      pixels,
-      localCoordWidth,
-      { x: 0, y: 0 },
-      statuses,
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "sprite",
-        elementIndex: 0,
-        x: stageXToCanvasX(10 - 5, localCoordWidth),
-        y: 20 - 5,
-        width: 40,
-        height: 20,
-        pixelWidth: 40,
-        pixelHeight: 20,
-        pixels: pixels.get(spriteRequestKey(3, 1))?.pixels,
-        blend: DEFAULT_BLEND,
-      },
-    ]);
-  });
-
-  it("draws a placeholder for an anim element whose resolved sprite is absent from the sheet", () => {
-    const el = element({
-      type: "anim",
-      actionNumber: 5,
-      startX: 100,
-      startY: 50,
-    });
-    const statuses = new Map([
-      [
-        0,
-        { kind: "unresolved-sprite" as const, sprite: { group: 9, image: 9 } },
-      ],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      new Map(),
-      new Map(),
-      localCoordWidth,
-      { x: 0, y: 0 },
-      statuses,
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "placeholder",
-        elementIndex: 0,
-        x: stageXToCanvasX(100, localCoordWidth) - PLACEHOLDER_SIZE / 2,
-        y: 50 - PLACEHOLDER_SIZE / 2,
-        width: PLACEHOLDER_SIZE,
-        height: PLACEHOLDER_SIZE,
-      },
-    ]);
-  });
-
-  it("offsets a normal/parallax element's position by the simulated camera, scaled by its own delta", () => {
-    const el = element({
-      startX: 10,
-      startY: 20,
-      deltaX: 0.5,
-      deltaY: 0.8,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [spriteRequestKey(0, 0), sprite({ axisX: 0, axisY: 0 })],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(0, 0),
-        { pixels: new Uint8Array(1), width: 40, height: 20 },
-      ],
-    ]);
-
-    const plan = buildDrawPlan([el], meta, pixels, localCoordWidth, {
-      x: 100,
-      y: 100,
-    });
-
-    expect(plan[0]).toMatchObject({
-      x: stageXToCanvasX(10 + 100 * 0.5, localCoordWidth),
-      y: 20 + 100 * 0.8,
-    });
-  });
-
-  it("does not move an element at all when the camera hasn't moved (default)", () => {
-    const el = element({
-      startX: 10,
-      startY: 20,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [spriteRequestKey(0, 0), sprite({ axisX: 0, axisY: 0 })],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(0, 0),
-        { pixels: new Uint8Array(1), width: 40, height: 20 },
-      ],
-    ]);
-
-    const plan = buildDrawPlan([el], meta, pixels, localCoordWidth);
-
-    expect(plan[0]).toMatchObject({
-      x: stageXToCanvasX(10, localCoordWidth),
-      y: 20,
-    });
-  });
-
-  it("scales a normal element's position, axis offset, and drawn size by the stage's xScale/yScale, keeping the native pixel size unchanged", () => {
-    const el = element({
-      type: "normal",
-      startX: 100,
-      startY: 50,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(0, 0),
-        sprite({ axisX: 10, axisY: 10, width: 40, height: 20 }),
-      ],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(0, 0),
-        { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
-      ],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      meta,
-      pixels,
-      localCoordWidth,
-      { x: 0, y: 0 },
-      new Map(),
-      { x: 0.5, y: 0.25 },
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "sprite",
-        elementIndex: 0,
-        x: stageXToCanvasX(100 * 0.5 - 10 * 0.5, localCoordWidth),
-        y: 50 * 0.25 - 10 * 0.25,
-        width: 40 * 0.5,
-        height: 20 * 0.25,
-        pixelWidth: 40,
-        pixelHeight: 20,
-        pixels: pixels.get(spriteRequestKey(0, 0))?.pixels,
-        blend: DEFAULT_BLEND,
-      },
-    ]);
-  });
-
-  it("scales an anim element's resolved sprite position and drawn size the same way a normal element's is scaled", () => {
-    const el = element({
-      type: "anim",
-      actionNumber: 5,
-      startX: 100,
-      startY: 50,
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(3, 1),
-        sprite({ axisX: 10, axisY: 10, width: 40, height: 20 }),
-      ],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(3, 1),
-        { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
-      ],
-    ]);
-    const statuses = new Map([
-      [0, { kind: "resolved" as const, sprite: { group: 3, image: 1 } }],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      meta,
-      pixels,
-      localCoordWidth,
-      { x: 0, y: 0 },
-      statuses,
-      { x: 0.5, y: 0.25 },
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "sprite",
-        elementIndex: 0,
-        x: stageXToCanvasX(100 * 0.5 - 10 * 0.5, localCoordWidth),
-        y: 50 * 0.25 - 10 * 0.25,
-        width: 40 * 0.5,
-        height: 20 * 0.25,
-        pixelWidth: 40,
-        pixelHeight: 20,
-        pixels: pixels.get(spriteRequestKey(3, 1))?.pixels,
-        blend: DEFAULT_BLEND,
-      },
-    ]);
-  });
-
-  it("scales a fixed-size placeholder's drawn box, still centered on the scaled position, for a reference absent from the sheet", () => {
-    const el = element({
-      startX: 100,
-      startY: 50,
-      sprite: { group: 9, image: 9 },
-    });
-
-    const plan = buildDrawPlan(
-      [el],
-      new Map(),
-      new Map(),
-      localCoordWidth,
-      { x: 0, y: 0 },
-      new Map(),
-      { x: 0.5, y: 0.25 },
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "placeholder",
-        elementIndex: 0,
-        x:
-          stageXToCanvasX(100 * 0.5, localCoordWidth) -
-          (PLACEHOLDER_SIZE * 0.5) / 2,
-        y: 50 * 0.25 - (PLACEHOLDER_SIZE * 0.25) / 2,
-        width: PLACEHOLDER_SIZE * 0.5,
-        height: PLACEHOLDER_SIZE * 0.25,
-      },
-    ]);
-  });
-
-  it("scales a metadata-sized placeholder's drawn box when pixels failed to resolve for an otherwise valid, scaled reference", () => {
-    const el = element({
-      startX: 0,
-      startY: 0,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(0, 0),
-        sprite({ axisX: 10, axisY: 10, width: 40, height: 20 }),
-      ],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      meta,
-      new Map(),
-      localCoordWidth,
-      { x: 0, y: 0 },
-      new Map(),
-      { x: 0.5, y: 0.25 },
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "placeholder",
-        elementIndex: 0,
-        x: stageXToCanvasX(-10 * 0.5, localCoordWidth),
-        y: -10 * 0.25,
-        width: 40 * 0.5,
-        height: 20 * 0.25,
-      },
-    ]);
-  });
-
-  it("treats a degenerate 0 xScale/yScale (stage's own zero-value with no [StageInfo] section) as no scaling, not a collapse to a zero-size point", () => {
-    const el = element({
-      startX: 100,
-      startY: 50,
-      sprite: { group: 0, image: 0 },
-    });
-    const meta = new Map([
-      [
-        spriteRequestKey(0, 0),
-        sprite({ axisX: 5, axisY: 5, width: 40, height: 20 }),
-      ],
-    ]);
-    const pixels = new Map([
-      [
-        spriteRequestKey(0, 0),
-        { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
-      ],
-    ]);
-
-    const plan = buildDrawPlan(
-      [el],
-      meta,
-      pixels,
-      localCoordWidth,
-      { x: 0, y: 0 },
-      new Map(),
-      { x: 0, y: 0 },
-    );
-
-    expect(plan).toEqual([
-      {
-        kind: "sprite",
-        elementIndex: 0,
-        x: stageXToCanvasX(100 - 5, localCoordWidth),
-        y: 50 - 5,
-        width: 40,
-        height: 20,
-        pixelWidth: 40,
-        pixelHeight: 20,
-        pixels: pixels.get(spriteRequestKey(0, 0))?.pixels,
-        blend: DEFAULT_BLEND,
-      },
-    ]);
-  });
-});
-
-describe("resolveBgScale", () => {
-  it("passes through a positive scale factor unchanged", () => {
-    expect(resolveBgScale(0.35)).toBe(0.35);
-    expect(resolveBgScale(2)).toBe(2);
-  });
-
-  it("defaults a zero scale (stage's own zero-value with no [StageInfo] section) to 1", () => {
-    expect(resolveBgScale(0)).toBe(1);
-  });
-
-  it("defaults a negative scale to 1 rather than mirroring/flipping the drawing", () => {
-    expect(resolveBgScale(-0.5)).toBe(1);
-  });
-
-  it("defaults a non-numeric (NaN) scale to 1", () => {
-    expect(resolveBgScale(Number.NaN)).toBe(1);
-  });
-});
-
 describe("resolveLocalCoordSize", () => {
   it("passes through a declared positive localcoord unchanged", () => {
     expect(
@@ -936,97 +371,6 @@ function ctrlState(overrides: Partial<BGCtrlState> = {}): BGCtrlState {
     ...overrides,
   };
 }
-
-describe("buildDrawPlan with controller state", () => {
-  const meta = new Map([[spriteRequestKey(0, 0), sprite()]]);
-  const pixels = new Map([
-    [
-      spriteRequestKey(0, 0),
-      { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
-    ],
-  ]);
-  const plan = (
-    states: BGCtrlState[] | null,
-    el: BGElement = element({ startX: 10, startY: 20 }),
-    camera = { x: 0, y: 0 },
-    scale = { x: 1, y: 1 },
-  ) => buildDrawPlan([el], meta, pixels, 320, camera, new Map(), scale, states);
-
-  it("does not draw an element the controllers hide", () => {
-    expect(plan([ctrlState({ visible: false })])).toEqual([]);
-  });
-
-  it("does not draw an element the controllers disable", () => {
-    expect(plan([ctrlState({ enabled: false })])).toEqual([]);
-  });
-
-  it("draws exactly as without controller state when the state is visible, enabled and unmoved", () => {
-    expect(plan([ctrlState()])).toEqual(plan(null));
-    expect(plan(null)).toHaveLength(1);
-  });
-
-  it("adds the controller offset to the element's start position", () => {
-    const [command] = plan([ctrlState({ offsetX: 7, offsetY: -3 })]);
-
-    expect(command).toMatchObject({ x: 160 + 10 + 7, y: 20 - 3 });
-  });
-
-  it("applies state by element index, not draw order, when layerNo order differs from array order", () => {
-    const front = element({ name: "front", layerNo: 1, startX: 0 });
-    const back = element({ name: "back", layerNo: 0, startX: 50 });
-
-    const drawn = (states: BGCtrlState[]) =>
-      buildDrawPlan(
-        [front, back],
-        meta,
-        pixels,
-        320,
-        { x: 0, y: 0 },
-        new Map(),
-        { x: 1, y: 1 },
-        states,
-      );
-
-    // Hiding index 0 (front) leaves only index 1 (back).
-    expect(
-      drawn([ctrlState({ visible: false }), ctrlState()]).map(
-        (c) => c.elementIndex,
-      ),
-    ).toEqual([1]);
-    // Moving index 0 (front) by 7 leaves back at 160 + 50.
-    const moved = drawn([ctrlState({ offsetX: 7 }), ctrlState()]);
-    expect(moved.map((c) => [c.elementIndex, c.x])).toEqual([
-      [1, 210],
-      [0, 167],
-    ]);
-  });
-
-  it("applies the Y offset through the stage's y scale", () => {
-    const [command] = plan(
-      [ctrlState({ offsetY: -3 })],
-      element({ startX: 0, startY: 20 }),
-      { x: 0, y: 0 },
-      { x: 1, y: 2 },
-    );
-
-    // (20 - 3) * 2 = 34, sprite axis at 0.
-    expect(command).toMatchObject({ y: 34 });
-  });
-
-  it("adds the offset before the parallax shift and the stage scale", () => {
-    const el = element({ startX: 10, startY: 20, deltaX: 0.5 });
-
-    const [command] = plan(
-      [ctrlState({ offsetX: 6 })],
-      el,
-      { x: 100, y: 0 },
-      { x: 2, y: 1 },
-    );
-
-    // (10 + 6) * 2 + 100 * 0.5 = 82
-    expect(command).toMatchObject({ x: 160 + 82 });
-  });
-});
 
 describe("resolveElementAction", () => {
   const animations = { "200": animation(), "300": animation() };
@@ -1119,41 +463,6 @@ describe("classifyAnimationElements with an overriding action", () => {
   });
 });
 
-describe("buildDrawPlan with blends", () => {
-  const metaByKey = new Map([["0,0", sprite()]]);
-  const pixelsByKey = new Map([
-    ["0,0", { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 }],
-  ]);
-
-  it("gives each sprite command the blend of its own element", () => {
-    const plan = buildDrawPlan(
-      [element({ name: "sky" }), element({ name: "grade" })],
-      metaByKey,
-      pixelsByKey,
-      320,
-      { x: 0, y: 0 },
-      new Map(),
-      { x: 1, y: 1 },
-      null,
-      new Map([[1, { mode: "add", src: 156, dst: 255, masked: true }]]),
-    );
-
-    expect(plan.map((c) => (c.kind === "sprite" ? c.blend : null))).toEqual([
-      DEFAULT_BLEND,
-      { mode: "add", src: 156, dst: 255, masked: true },
-    ]);
-  });
-
-  it("draws a layer whose blend is unknown opaque with palette index 0 transparent, as before blends existed", () => {
-    expect(DEFAULT_BLEND).toEqual({
-      mode: "none",
-      src: 255,
-      dst: 0,
-      masked: true,
-    });
-  });
-});
-
 describe("blendDependsOnTicks", () => {
   const frame = (blend?: string) => ({
     sprite: { group: 0, image: 0 },
@@ -1179,5 +488,337 @@ describe("blendDependsOnTicks", () => {
   it("is false without an animation", () => {
     expect(blendDependsOnTicks(null)).toBe(false);
     expect(blendDependsOnTicks(undefined)).toBe(false);
+  });
+});
+
+function placement(overrides: Partial<BGPlacement> = {}): BGPlacement {
+  return {
+    drawn: true,
+    x: 10,
+    y: 20,
+    width: 40,
+    height: 20,
+    bottomX: 10,
+    bottomWidth: 40,
+    firstX: 0,
+    countX: 1,
+    stepX: 40,
+    bottomStepX: 40,
+    firstY: 0,
+    countY: 1,
+    stepY: 20,
+    clipX: 0,
+    clipY: 0,
+    clipW: 320,
+    clipH: 240,
+    ...overrides,
+  };
+}
+
+describe("scalePlacement", () => {
+  it("multiplies every length by the factor and leaves the tile indices and the flag alone", () => {
+    const scaled = scalePlacement(
+      placement({ firstX: -2, countX: 5, bottomX: 12, stepX: 30 }),
+      4,
+    );
+
+    expect(scaled).toMatchObject({
+      drawn: true,
+      x: 40,
+      y: 80,
+      width: 160,
+      height: 80,
+      bottomX: 48,
+      bottomWidth: 160,
+      stepX: 120,
+      bottomStepX: 160,
+      stepY: 80,
+      clipW: 1280,
+      clipH: 960,
+      firstX: -2,
+      countX: 5,
+    });
+  });
+});
+
+describe("placementBox", () => {
+  it("is the quad's rectangle for a plain sprite", () => {
+    expect(placementBox(placement())).toEqual({
+      x: 10,
+      y: 20,
+      width: 40,
+      height: 20,
+    });
+  });
+
+  it("covers both edges of a trapezoid: top 10..50, bottom -5..35 gives -5..50", () => {
+    expect(placementBox(placement({ bottomX: -5, bottomWidth: 40 }))).toEqual({
+      x: -5,
+      y: 20,
+      width: 55,
+      height: 20,
+    });
+  });
+
+  it("follows a mirrored sprite, whose width is negative, to its left edge", () => {
+    expect(
+      placementBox(
+        placement({ x: 50, width: -40, bottomX: 50, bottomWidth: -40 }),
+      ),
+    ).toEqual({
+      x: 10,
+      y: 20,
+      width: 40,
+      height: 20,
+    });
+  });
+});
+
+describe("spriteInfoByElement", () => {
+  const metaByKey = new Map([
+    ["0,0", sprite({ width: 40, height: 20, axisX: 5, axisY: 7 })],
+    [
+      "1,2",
+      sprite({ group: 1, image: 2, width: 8, height: 9, axisX: 1, axisY: 2 }),
+    ],
+  ]);
+  const nothing = {
+    width: 0,
+    height: 0,
+    axisX: 0,
+    axisY: 0,
+    offsetX: 0,
+    offsetY: 0,
+    flipH: false,
+    flipV: false,
+  };
+
+  it("gives the size and axis of the sprite a normal element shows", () => {
+    expect(
+      spriteInfoByElement([element()], metaByKey, new Map(), new Map()),
+    ).toEqual([{ ...nothing, width: 40, height: 20, axisX: 5, axisY: 7 }]);
+  });
+
+  it("gives an animated element its current frame's sprite with the frame's offset and flips", () => {
+    const anim = element({ type: "anim", actionNumber: 3 });
+    const info = spriteInfoByElement(
+      [anim],
+      metaByKey,
+      new Map([[0, { kind: "resolved", sprite: { group: 1, image: 2 } }]]),
+      new Map([
+        [
+          0,
+          {
+            group: 1,
+            image: 2,
+            offsetX: 4,
+            offsetY: -3,
+            flipH: true,
+            flipV: false,
+          },
+        ],
+      ]),
+    );
+
+    expect(info).toEqual([
+      {
+        width: 8,
+        height: 9,
+        axisX: 1,
+        axisY: 2,
+        offsetX: 4,
+        offsetY: -3,
+        flipH: true,
+        flipV: false,
+      },
+    ]);
+  });
+
+  it("gives a 32 by 32 box with its axis in the middle to a placeholder: no animation, or a sprite the sheet lacks", () => {
+    const box = {
+      ...nothing,
+      width: PLACEHOLDER_SIZE,
+      height: PLACEHOLDER_SIZE,
+      axisX: 16,
+      axisY: 16,
+    };
+    expect(
+      spriteInfoByElement(
+        [element({ type: "anim" })],
+        metaByKey,
+        new Map(),
+        new Map(),
+      ),
+    ).toEqual([box]);
+    expect(
+      spriteInfoByElement(
+        [element({ sprite: { group: 9, image: 9 } })],
+        metaByKey,
+        new Map(),
+        new Map(),
+      ),
+    ).toEqual([box]);
+  });
+
+  it("gives nothing to place to an animated element on the blank frame", () => {
+    expect(
+      spriteInfoByElement(
+        [element({ type: "anim" })],
+        metaByKey,
+        new Map([[0, { kind: "blank" }]]),
+        new Map(),
+      ),
+    ).toEqual([nothing]);
+  });
+});
+
+describe("buildDrawPlan", () => {
+  const metaByKey = new Map([["0,0", sprite()]]);
+  const pixelsByKey = new Map([
+    ["0,0", { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 }],
+  ]);
+
+  it("draws back to front by layerNo, file order within a layer, each at the box the module placed", () => {
+    const plan = buildDrawPlan(
+      [
+        element({ name: "front", layerNo: 1 }),
+        element({ name: "back-1" }),
+        element({ name: "back-2" }),
+      ],
+      metaByKey,
+      pixelsByKey,
+      [placement({ x: 1 }), placement({ x: 2 }), placement({ x: 3 })],
+      1,
+    );
+
+    expect(plan.map((c) => [c.elementIndex, c.x])).toEqual([
+      [1, 2],
+      [2, 3],
+      [0, 1],
+    ]);
+  });
+
+  it("scales the placement to the canvas: factor 4 turns 10,20 of 40x20 into 40,80 of 160x80", () => {
+    const [command] = buildDrawPlan(
+      [element()],
+      metaByKey,
+      pixelsByKey,
+      [placement()],
+      4,
+    );
+
+    expect(command).toMatchObject({
+      kind: "sprite",
+      x: 40,
+      y: 80,
+      width: 160,
+      height: 80,
+      pixelWidth: 40,
+      pixelHeight: 20,
+    });
+    expect(command?.kind === "sprite" ? command.placement.stepX : 0).toBe(160);
+  });
+
+  it("draws nothing for an element the module does not draw", () => {
+    const plan = buildDrawPlan(
+      [element({ name: "hidden" }), element({ name: "shown" })],
+      metaByKey,
+      pixelsByKey,
+      [placement({ drawn: false }), placement()],
+      1,
+    );
+
+    expect(plan.map((c) => c.elementIndex)).toEqual([1]);
+  });
+
+  it("draws nothing for dummy, video and untyped elements, and for elements without a placement", () => {
+    const plan = buildDrawPlan(
+      [element({ type: "dummy" as never }), element()],
+      metaByKey,
+      pixelsByKey,
+      [placement()],
+      1,
+    );
+
+    expect(plan).toEqual([]);
+  });
+
+  it("makes an animated element without an animation a placeholder, and draws nothing for the blank frame", () => {
+    const plan = buildDrawPlan(
+      [element({ type: "anim" }), element({ type: "anim", actionNumber: 1 })],
+      metaByKey,
+      pixelsByKey,
+      [placement(), placement()],
+      1,
+      new Map([[1, { kind: "blank" }]]),
+    );
+
+    expect(plan).toEqual([
+      {
+        kind: "placeholder",
+        elementIndex: 0,
+        x: 10,
+        y: 20,
+        width: 40,
+        height: 20,
+      },
+    ]);
+  });
+
+  it("makes a reference the sheet lacks, or whose pixels failed to decode, a placeholder of the placed box", () => {
+    const plan = buildDrawPlan(
+      [
+        element({ sprite: { group: 9, image: 9 } }),
+        element({ sprite: { group: 1, image: 2 } }),
+      ],
+      new Map([...metaByKey, ["1,2", sprite({ group: 1, image: 2 })]]),
+      pixelsByKey,
+      [placement(), placement({ x: 100, bottomX: 100 })],
+      1,
+    );
+
+    expect(plan.map((c) => [c.kind, c.x])).toEqual([
+      ["placeholder", 10],
+      ["placeholder", 100],
+    ]);
+  });
+
+  it("follows a resolved animation frame", () => {
+    const plan = buildDrawPlan(
+      [element({ type: "anim", actionNumber: 1 })],
+      metaByKey,
+      pixelsByKey,
+      [placement()],
+      1,
+      new Map([[0, { kind: "resolved", sprite: { group: 0, image: 0 } }]]),
+    );
+
+    expect(plan[0]?.kind).toBe("sprite");
+  });
+
+  it("gives each sprite command the blend of its own element", () => {
+    const plan = buildDrawPlan(
+      [element({ name: "sky" }), element({ name: "grade" })],
+      metaByKey,
+      pixelsByKey,
+      [placement(), placement()],
+      1,
+      new Map(),
+      new Map([[1, { mode: "add", src: 156, dst: 255, masked: true }]]),
+    );
+
+    expect(plan.map((c) => (c.kind === "sprite" ? c.blend : null))).toEqual([
+      DEFAULT_BLEND,
+      { mode: "add", src: 156, dst: 255, masked: true },
+    ]);
+  });
+
+  it("draws a layer whose blend is unknown opaque with palette index 0 transparent, as before blends existed", () => {
+    expect(DEFAULT_BLEND).toEqual({
+      mode: "none",
+      src: 255,
+      dst: 0,
+      masked: true,
+    });
   });
 });

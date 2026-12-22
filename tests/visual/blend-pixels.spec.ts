@@ -231,6 +231,26 @@ for (const c of cases) {
         y: 0,
         width: 1,
         height: 1,
+        placement: {
+          drawn: true,
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+          bottomX: 0,
+          bottomWidth: 1,
+          firstX: 0,
+          countX: 1,
+          stepX: 1,
+          bottomStepX: 1,
+          firstY: 0,
+          countY: 1,
+          stepY: 1,
+          clipX: 0,
+          clipY: 0,
+          clipW: 1,
+          clipH: 1,
+        },
         pixelWidth: 1,
         pixelHeight: 1,
         pixels: new Uint8Array(input.sprite),
@@ -251,5 +271,167 @@ for (const c of cases) {
         Math.abs((pixel[i] as number) - (c.expected[i] as number)),
       ).toBeLessThanOrEqual(1);
     }
+  });
+}
+
+// Where the sprite lands (backlog item 024): the module's placement, in canvas
+// pixels, drawn by `paintPlacement`. Each case draws a 2x2 sprite on an
+// 8x4 canvas, opaque (`none`, 255, 0), over black; the sprite's pixels are
+// red (255,0,0) top-left, green top-right, blue bottom-left, white bottom-right.
+interface PlaceCase {
+  name: string;
+  placement: Record<string, number | boolean>;
+  /** Pixels to read, as [x, y] -> expected [r, g, b] (or null for untouched black). */
+  expected: [number, number, Rgb | null][];
+}
+
+const basePlacement = {
+  drawn: true,
+  x: 0,
+  y: 0,
+  width: 4,
+  height: 4,
+  bottomX: 0,
+  bottomWidth: 4,
+  firstX: 0,
+  countX: 1,
+  stepX: 4,
+  bottomStepX: 4,
+  firstY: 0,
+  countY: 1,
+  stepY: 4,
+  clipX: 0,
+  clipY: 0,
+  clipW: 8,
+  clipH: 4,
+};
+
+const RED: Rgb = [255, 0, 0];
+const GREEN: Rgb = [0, 255, 0];
+const BLUE: Rgb = [0, 0, 255];
+const WHITE: Rgb = [255, 255, 255];
+
+const placeCases: PlaceCase[] = [
+  {
+    name: "a rectangle scales the sprite: each sprite pixel covers 2x2",
+    placement: basePlacement,
+    expected: [
+      [0, 0, RED],
+      [1, 1, RED],
+      [3, 0, GREEN],
+      [0, 3, BLUE],
+      [3, 3, WHITE],
+      [4, 0, null],
+    ],
+  },
+  {
+    name: "a negative width mirrors the sprite about its left edge: the quad starts at 4 and goes back to 0",
+    placement: {
+      ...basePlacement,
+      x: 4,
+      width: -4,
+      bottomX: 4,
+      bottomWidth: -4,
+    },
+    expected: [
+      [0, 0, GREEN],
+      [3, 0, RED],
+      [0, 3, WHITE],
+      [3, 3, BLUE],
+    ],
+  },
+  {
+    name: "tiles repeat the sprite at the step: two copies 4 apart",
+    placement: { ...basePlacement, countX: 2 },
+    expected: [
+      [0, 0, RED],
+      [4, 0, RED],
+      [7, 3, WHITE],
+    ],
+  },
+  {
+    name: "the clip rectangle cuts the sprite: only the first 2 columns are drawn",
+    placement: { ...basePlacement, clipW: 2 },
+    expected: [
+      [1, 0, RED],
+      [2, 0, null],
+      [3, 0, null],
+    ],
+  },
+  {
+    // The bottom edge is 2 wide and starts at 1: row 3 (the last, v = 0.875)
+    // is 4 - 0.875*2 = 2.25 wide from 0.875: x 1 and 2 are the sprite, 0 and 3 are not.
+    name: "a trapezoid narrows towards the bottom edge, which converges on the middle",
+    placement: { ...basePlacement, bottomX: 1, bottomWidth: 2 },
+    expected: [
+      [0, 0, RED],
+      [3, 0, GREEN],
+      [0, 3, null],
+      [3, 3, null],
+      [1, 3, BLUE],
+      [2, 3, WHITE],
+    ],
+  },
+  {
+    name: "a bottom edge shifted by 2 shears the sprite: the last row starts 2 further right",
+    placement: { ...basePlacement, bottomX: 2 },
+    expected: [
+      [1, 0, RED],
+      [0, 3, null],
+      [2, 3, BLUE],
+      [4, 3, WHITE],
+    ],
+  },
+];
+
+for (const c of placeCases) {
+  test(`placement: ${c.name}`, async ({ page }) => {
+    await page.setContent("<canvas id=c width=8 height=4></canvas>");
+    await page.addScriptTag({ type: "module", content: moduleCode });
+    await page.waitForFunction(() => "blendDraw" in window);
+
+    const pixels = await page.evaluate(
+      (input) => {
+        const canvas = document.getElementById("c") as HTMLCanvasElement;
+        const ctx = canvas.getContext("2d", {
+          willReadFrequently: true,
+        }) as CanvasRenderingContext2D;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, 8, 4);
+        const draw = (
+          window as unknown as {
+            blendDraw: { drawBlendedSprite: (...args: unknown[]) => void };
+          }
+        ).blendDraw.drawBlendedSprite;
+        draw(ctx, {
+          kind: "sprite",
+          elementIndex: 0,
+          x: 0,
+          y: 0,
+          width: 4,
+          height: 4,
+          placement: input.placement,
+          pixelWidth: 2,
+          pixelHeight: 2,
+          pixels: new Uint8Array([
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+          ]),
+          blend: { mode: "none", src: 255, dst: 0, masked: true },
+        });
+        return input.expected.map(([x, y]) =>
+          Array.from(ctx.getImageData(x as number, y as number, 1, 1).data),
+        );
+      },
+      { placement: c.placement, expected: c.expected },
+    );
+
+    c.expected.forEach(([, , want], i) => {
+      const got = pixels[i] as number[];
+      if (want === null) {
+        expect(got.slice(0, 3), `pixel ${i} untouched`).toEqual([0, 0, 0]);
+      } else {
+        expect(got.slice(0, 3), `pixel ${i}`).toEqual(want);
+      }
+    });
   });
 }

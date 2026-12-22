@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import type {
@@ -8,8 +8,12 @@ import type {
 } from "../wasm/bridge.ts";
 import type {
   BGAnimation,
+  BGCamera,
   BGCtrlState,
   BGElement,
+  BGPlacement,
+  BGSpriteInfo,
+  BGView,
   StageData,
 } from "../wasm/types.ts";
 import type { DrawCommand } from "./background-composition.ts";
@@ -17,6 +21,85 @@ import {
   type BackgroundPreviewOptions,
   renderBackgroundPreview,
 } from "./background-preview.ts";
+
+// The module's `placeBGElements` is replaced by a fake that puts each element
+// at its start plus the camera, so these tests are about what the preview asks
+// the module (tick, camera, view, sprites) and draws from its answer; the real
+// module's placement is tested in `stage` and in background-composition.corpus.test.ts.
+const placeBGElements = vi.hoisted(() => vi.fn());
+vi.mock("../wasm/bridge.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../wasm/bridge.ts")>()),
+  placeBGElements,
+}));
+
+function fakePlacement(overrides: Partial<BGPlacement> = {}): BGPlacement {
+  return {
+    drawn: true,
+    x: 0,
+    y: 0,
+    width: 40,
+    height: 20,
+    bottomX: 0,
+    bottomWidth: 40,
+    firstX: 0,
+    countX: 1,
+    stepX: 40,
+    bottomStepX: 40,
+    firstY: 0,
+    countY: 1,
+    stepY: 20,
+    clipX: 0,
+    clipY: 0,
+    clipW: 320,
+    clipH: 240,
+    ...overrides,
+  };
+}
+
+function fakeModule(
+  stage: StageData,
+  _tick: number,
+  camera: BGCamera,
+  _view: BGView,
+  sprites: readonly BGSpriteInfo[],
+) {
+  const placements = (stage.elements ?? []).map((el, index) => {
+    const sprite = sprites[index];
+    const x = el.startX + camera.x;
+    return fakePlacement({
+      drawn: (sprite?.width ?? 0) > 0,
+      x,
+      y: el.startY + camera.y,
+      bottomX: x,
+      width: sprite?.width ?? 0,
+      bottomWidth: sprite?.width ?? 0,
+      height: sprite?.height ?? 0,
+    });
+  });
+  return Promise.resolve({ ok: true as const, placements });
+}
+
+// The module hides a layer while a controller says so; ticks 10 to 19 here.
+function moduleHidingBetween10And20(
+  stage: StageData,
+  tick: number,
+  camera: BGCamera,
+  view: BGView,
+  sprites: readonly BGSpriteInfo[],
+) {
+  return fakeModule(stage, tick, camera, view, sprites).then((answer) => ({
+    ...answer,
+    placements: answer.placements.map((placement) => ({
+      ...placement,
+      drawn: placement.drawn && (tick < 10 || tick >= 20),
+    })),
+  }));
+}
+
+beforeEach(() => {
+  placeBGElements.mockReset();
+  placeBGElements.mockImplementation(fakeModule);
+});
 
 function element(overrides: Partial<BGElement> = {}): BGElement {
   return {
@@ -554,7 +637,8 @@ describe("renderBackgroundPreview", () => {
         return button as HTMLElement;
       }
 
-      it("does not draw an element at a tick where a controller hides it, and draws it again later", async () => {
+      it("does not draw an element at a tick where the module says it is hidden, and draws it again later", async () => {
+        placeBGElements.mockImplementation(moduleHidingBetween10And20);
         const { root, raf, drawComposition } = await renderControlled({
           elements: [element({ name: "sky" })],
           resolveBGCtrlState: vi.fn(hideBetween10And20),
@@ -606,30 +690,40 @@ describe("renderBackgroundPreview", () => {
         expect(windowTicks(2)).toEqual(range(0));
       });
 
-      it("moves an element by the controller's offset", async () => {
+      it("draws the element where the module places it at each tick, the controllers' offsets included", async () => {
+        // The module folds a controller's offset into the place: here 7 and -3
+        // from tick 10 on.
+        placeBGElements.mockImplementation(
+          (
+            stage: StageData,
+            tick: number,
+            ...rest: [BGCamera, BGView, BGSpriteInfo[]]
+          ) =>
+            fakeModule(stage, tick, ...rest).then((answer) => ({
+              ...answer,
+              placements: answer.placements.map((placement) => ({
+                ...placement,
+                x: placement.x + (tick >= 10 ? 7 : 0),
+                bottomX: placement.x + (tick >= 10 ? 7 : 0),
+                y: placement.y + (tick >= 10 ? -3 : 0),
+              })),
+            })),
+        );
         const { root, raf, drawComposition } = await renderControlled({
           elements: [element({ name: "sky", startX: 10, startY: 20 })],
           resolveBGCtrlState: vi.fn((_stage: StageData, ticks: number[]) =>
-            Promise.resolve({
-              ok: true,
-              states: ticks.map((tick) => [
-                state({
-                  offsetX: tick >= 10 ? 7 : 0,
-                  offsetY: tick >= 10 ? -3 : 0,
-                }),
-              ]),
-            }),
+            Promise.resolve({ ok: true, states: ticks.map(() => [state()]) }),
           ),
         });
-        expect(lastPlan(drawComposition)[0]).toMatchObject({ x: 170, y: 20 });
+        expect(lastPlan(drawComposition)[0]).toMatchObject({ x: 10, y: 20 });
 
         playButton(root).click();
         await fireFrame(raf, drawComposition, 0);
         await fireFrame(raf, drawComposition, 100);
         await fireFrame(raf, drawComposition, 200);
 
-        // 160 (half of the 320 local width) + 10 start + 7 offset; 20 start - 3.
-        expect(lastPlan(drawComposition)[0]).toMatchObject({ x: 177, y: 17 });
+        // The camera has panned too, which moves x: only y shows the controller's -3.
+        expect(lastPlan(drawComposition)[0]).toMatchObject({ y: 17 });
       });
 
       // Frames of 99 ms are 5.94 ticks each, so frame k is at tick
@@ -741,7 +835,7 @@ describe("renderBackgroundPreview", () => {
           [0, 0],
           [0, 1],
         ]);
-        expect(lastPlan(drawComposition)[0]?.width).toBe(40);
+        expect(lastPlan(drawComposition)[0]?.width).toBeCloseTo(40);
 
         playButton(root).click();
         for (let k = 0; k < 3; k++) {
@@ -749,7 +843,7 @@ describe("renderBackgroundPreview", () => {
         }
 
         // Tick 11: action 300's sprite, 20 px wide instead of 40.
-        expect(lastPlan(drawComposition)[0]?.width).toBe(20);
+        expect(lastPlan(drawComposition)[0]?.width).toBeCloseTo(20);
       });
 
       it("decodes only each element's own action sprites for a stage without controllers", async () => {
@@ -896,7 +990,7 @@ describe("renderBackgroundPreview", () => {
         expect(lastPlan(drawComposition)).toHaveLength(1);
       });
 
-      it("keeps playing and draws the element without controller state when a tick's resolution fails", async () => {
+      it("keeps playing and draws the element when a tick's controller resolution fails", async () => {
         const resolveBGCtrlState = vi
           .fn()
           .mockResolvedValueOnce({
@@ -909,11 +1003,11 @@ describe("renderBackgroundPreview", () => {
           elements: [element({ name: "sky" })],
           resolveBGCtrlState,
         });
-        expect(lastPlan(drawComposition)).toHaveLength(0); // hidden at tick 0
+        expect(lastPlan(drawComposition)).toHaveLength(1);
 
         playButton(root).click();
         await fireFrame(raf, drawComposition, 0); // tick 0, served from the window
-        expect(lastPlan(drawComposition)).toHaveLength(0);
+        expect(lastPlan(drawComposition)).toHaveLength(1);
         await fireFrame(raf, drawComposition, 100); // tick 6: call rejects
         expect(lastPlan(drawComposition)).toHaveLength(1);
         expect(raf.isQueued()).toBe(true);
@@ -943,6 +1037,7 @@ describe("renderBackgroundPreview", () => {
       );
 
       it("returns to tick 0 on Reset while playing, camera and controller state included", async () => {
+        placeBGElements.mockImplementation(moduleHidingBetween10And20);
         const resolveBGCtrlState = vi.fn(hideBetween10And20);
         const { root, raf, drawComposition } = await renderControlled({
           elements: [element({ name: "sky", startX: 10, deltaX: 1 })],
@@ -1044,6 +1139,7 @@ describe("renderBackgroundPreview", () => {
       });
 
       it("returns to tick 0 on Reset while paused, redrawing immediately", async () => {
+        placeBGElements.mockImplementation(moduleHidingBetween10And20);
         const resolveBGCtrlState = vi.fn(hideBetween10And20);
         const { root, raf, drawComposition } = await renderControlled({
           elements: [element({ name: "sky" })],
@@ -1254,7 +1350,7 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
   });
 });
 
-describe("renderBackgroundPreview — overview-mode canvas sizing (backlog item 013)", () => {
+describe("renderBackgroundPreview — the camera the module places the layers for (backlog items 013, 024)", () => {
   function stageWithBounds(
     elements: BGElement[],
     overrides: Partial<
@@ -1272,90 +1368,100 @@ describe("renderBackgroundPreview — overview-mode canvas sizing (backlog item 
     return button as HTMLElement;
   }
 
-  it("expands the canvas beyond the local coordinate window when an element is positioned past it", async () => {
+  async function renderAndWait(
+    stage: StageData,
+    extra: Partial<BackgroundPreviewOptions> = {},
+  ): Promise<HTMLElement> {
     const root = document.createElement("div");
-    const stage = stageWithBounds([element({ startX: 1000, startY: 1000 })]);
-
     renderBackgroundPreview(root, stage, new Uint8Array(), {
       loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
       resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      ...extra,
     });
     await vi.waitFor(() => {
       expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
         false,
       );
     });
+    return root;
+  }
 
-    const canvas = root.querySelector<HTMLCanvasElement>("canvas");
-    const stack = root.querySelector<HTMLElement>(".background-preview__stack");
-    expect(canvas?.width).toBeGreaterThan(320);
-    expect(canvas?.height).toBeGreaterThanOrEqual(1000);
-    expect(stack?.style.aspectRatio).toBe(
-      `${canvas?.width} / ${canvas?.height}`,
-    );
+  it("asks the module for the overview, a camera that shows everything the game's camera can reach, on the 320x240 game view", async () => {
+    const stage = stageWithBounds([element({ startX: 10 })], {
+      cameraBounds: { left: -100, right: 300, high: -60, low: 20 },
+    });
+    stage.bgDef.zoomOut = 0.5;
+
+    await renderAndWait(stage);
+
+    const call = placeBGElements.mock.calls.at(-1);
+    // Bounds 400 wide plus one view at zoom 0.5 (640) = 1040 across 320
+    // pixels: zoom 4/13. x: (-100 + 300)/2 = 100 view pixels (localcoord
+    // 320). y: this stage has no ground (resolvedZOffset absent, read as 0),
+    // so the offset is 0 and y = (4/13)*(240 + 20) - 240 = -160, from the
+    // bottom of the game window at the lowest camera (boundlow 20).
+    expect(call?.[2].x).toBe(100);
+    expect(call?.[2].y).toBeCloseTo(-160, 10);
+    expect(call?.[2].zoom).toBeCloseTo(4 / 13, 10);
+    expect(call?.[3]).toEqual({ width: 320, height: 240 });
+    expect(call?.[1]).toBe(0); // the tick
   });
 
-  it("expands the canvas to cover declared camera bounds / stage boundaries even when every element fits inside the window", async () => {
-    const root = document.createElement("div");
-    const stage = stageWithBounds([element()], {
-      cameraBounds: { left: -2000, right: 2000, high: -50, low: 50 },
-      stageBoundaries: {
-        left: -2000,
-        right: 2000,
-        topBound: 0,
-        bottomBound: 0,
-      },
+  it("draws what the module placed: the first element's box at the position it answered", async () => {
+    const drawComposition = vi.fn();
+    placeBGElements.mockResolvedValue({
+      ok: true,
+      placements: [fakePlacement({ x: 55, y: 66, bottomX: 55 })],
     });
 
-    renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
-    });
-    await vi.waitFor(() => {
-      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
-        false,
-      );
-    });
+    await renderAndWait(stageWithBounds([element()]), { drawComposition });
 
-    const canvas = root.querySelector<HTMLCanvasElement>("canvas");
-    // The declared range alone (-2000..2000) is far wider than localCoordWidth
-    // (320) could ever cover — any correct wiring must grow well past it.
-    expect(canvas?.width).toBeGreaterThan(3500);
+    const plan = drawComposition.mock.calls.at(-1)?.[1] as {
+      x: number;
+      y: number;
+    }[];
+    expect(plan[0]).toMatchObject({ x: 55, y: 66 });
   });
 
-  it("never produces an inverted or negative-size canvas when cameraBounds/stageBoundaries fields are given out of natural order", async () => {
-    const root = document.createElement("div");
-    // left > right, high > low — a real `stage` data quirk this app never
-    // assumes ordered (see background-bounds.ts's own docs).
-    const stage = stageWithBounds([element()], {
-      cameraBounds: { left: 500, right: -500, high: 300, low: -300 },
-      stageBoundaries: {
-        left: 800,
-        right: -800,
-        topBound: 0,
-        bottomBound: 0,
-      },
+  it("sizes the canvas to the game view times as many canvas pixels per view pixel as the stage's localcoord asks: 1280x720 art is 4 times 320x240", async () => {
+    const stage = stageWithBounds([element()]);
+    stage.bgDef.localCoordWidth = 1280;
+    stage.bgDef.localCoordHeight = 720;
+    const drawComposition = vi.fn();
+    placeBGElements.mockResolvedValue({
+      ok: true,
+      placements: [fakePlacement({ x: 10, bottomX: 10 })],
     });
 
-    renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
-    });
-    await vi.waitFor(() => {
-      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
-        false,
-      );
-    });
+    const root = await renderAndWait(stage, { drawComposition });
 
     const canvas = root.querySelector<HTMLCanvasElement>("canvas");
-    expect(canvas?.width).toBeGreaterThan(0);
-    expect(canvas?.height).toBeGreaterThan(0);
-    // Still widened to cover the (unioned) declared range, not collapsed by
-    // the out-of-order fields.
-    expect(canvas?.width).toBeGreaterThan(320);
+    expect(canvas?.width).toBe(1280);
+    expect(canvas?.height).toBe(960);
+    // The module answers in view pixels: the plan is 4 times as large.
+    const plan = drawComposition.mock.calls.at(-1)?.[1] as { x: number }[];
+    expect(plan[0]?.x).toBe(40);
   });
 
-  it("keeps a 3D model-based stage at the fixed local coordinate window even when its 2D elements are positioned far past it", async () => {
+  it("keeps the last placements when the module cannot answer, and draws nothing before it ever has", async () => {
+    const drawComposition = vi.fn();
+    placeBGElements.mockRejectedValue(new Error("wasm gone"));
+
+    await renderAndWait(stageWithBounds([element()]), { drawComposition });
+
+    expect(drawComposition.mock.calls.at(-1)?.[1]).toEqual([]);
+  });
+
+  it("ignores an answer with a different number of placements than elements", async () => {
+    const drawComposition = vi.fn();
+    placeBGElements.mockResolvedValue({ ok: true, placements: [] });
+
+    await renderAndWait(stageWithBounds([element()]), { drawComposition });
+
+    expect(drawComposition.mock.calls.at(-1)?.[1]).toEqual([]);
+  });
+
+  it("keeps a 3D model-based stage at the fixed local coordinate window, and gives the module that window as its view", async () => {
     const root = document.createElement("div");
     const stage = stageWithBounds([element({ startX: 5000, startY: 5000 })]);
     const renderModelPreview = vi.fn();
@@ -1381,12 +1487,69 @@ describe("renderBackgroundPreview — overview-mode canvas sizing (backlog item 
     const canvas = root.querySelector<HTMLCanvasElement>("canvas");
     expect(canvas?.width).toBe(320);
     expect(canvas?.height).toBe(240);
+    expect(placeBGElements.mock.calls.at(-1)?.[3]).toEqual({
+      width: 320,
+      height: 240,
+    });
+  });
+
+  it("asks the module again only when the tick, the camera or the sprites changed: not for a frame still inside the same tick", async () => {
+    const root = document.createElement("div");
+    const drawComposition = vi.fn();
+    let queued: FrameRequestCallback | null = null;
+    const requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      queued = cb;
+      return 1;
+    });
+    const fire = (timestamp: number) => {
+      const cb = queued;
+      queued = null;
+      cb?.(timestamp);
+    };
+    renderBackgroundPreview(
+      root,
+      stageWithBounds([element()]),
+      new Uint8Array(),
+      {
+        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+        resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+        drawComposition,
+        requestAnimationFrame,
+        cancelAnimationFrame: vi.fn(),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
+    const afterLoad = placeBGElements.mock.calls.length;
+
+    findPlayButton(root).click();
+    drawComposition.mockClear();
+    fire(0);
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalledTimes(1);
+    });
+    // 5 ms is 0.3 of a tick: still tick 0, the camera has not moved.
+    fire(5);
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalledTimes(2);
+    });
+    expect(placeBGElements.mock.calls.length).toBe(afterLoad);
+
+    // 40 ms in is tick 2: the module is asked, with the camera panned 4 pixels.
+    fire(40);
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalledTimes(3);
+    });
+    expect(placeBGElements.mock.calls.length).toBe(afterLoad + 1);
+    expect(placeBGElements.mock.calls.at(-1)?.[1]).toBe(2);
+    expect(placeBGElements.mock.calls.at(-1)?.[2].x).toBe(4);
   });
 
   it("re-fits the viewport once on load, but not again on a playback tick whose visible extent is unchanged", async () => {
     const root = document.createElement("div");
-    // deltaX 0 (the default): this element's canvas position never moves
-    // with cameraX, so its (already oversized) extent is stable tick to tick.
+    // The canvas is the game view, whatever the camera does: its size is
+    // stable tick to tick.
     const stage = stageWithBounds([element({ startX: 1000 })]);
     const drawComposition = vi.fn();
     let queued: FrameRequestCallback | null = null;
@@ -1433,63 +1596,6 @@ describe("renderBackgroundPreview — overview-mode canvas sizing (backlog item 
     });
 
     expect(resetToFit).not.toHaveBeenCalled();
-  });
-
-  it("re-fits the viewport again once a playback tick genuinely grows the visible extent past what was previously shown", async () => {
-    const root = document.createElement("div");
-    // deltaX 50: a large parallax ratio so a single tick's cameraX
-    // advancement pushes this element's canvas position far past the
-    // window, growing the bbox mid-playback (not just on load).
-    const stage = stageWithBounds([
-      element({ startX: 0, startY: 0, deltaX: 50 }),
-    ]);
-    const drawComposition = vi.fn();
-    let queued: FrameRequestCallback | null = null;
-    const requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
-      queued = cb;
-      return 1;
-    });
-    const cancelAnimationFrame = vi.fn(() => {
-      queued = null;
-    });
-    const fire = (timestamp: number) => {
-      const cb = queued;
-      queued = null;
-      cb?.(timestamp);
-    };
-
-    renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
-      drawComposition,
-      requestAnimationFrame,
-      cancelAnimationFrame,
-    });
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalled();
-    });
-
-    const viewport = root.querySelector("wuik-viewport") as HTMLElement & {
-      resetToFit?: () => void;
-    };
-    const resetToFit = vi.fn();
-    viewport.resetToFit = resetToFit;
-
-    findPlayButton(root).click();
-    drawComposition.mockClear();
-    fire(0); // establishes lastFrameTimestamp; no cameraX movement yet
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(1);
-    });
-    expect(resetToFit).not.toHaveBeenCalled();
-
-    drawComposition.mockClear();
-    fire(80); // real elapsed delta — cameraX advances, pushing the element well past the window
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(1);
-    });
-
-    expect(resetToFit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1650,9 +1756,12 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     expect(canvas?.height).toBe(240);
   });
 
-  it("switching to game-window mode resizes the canvas to the fixed local coordinate window with no translation", async () => {
+  it("switching to game-window mode asks the module again, for the game's starting camera, and redraws", async () => {
     const root = document.createElement("div");
-    const stage = stageWithBounds([element({ startX: 1000, startY: 1000 })]);
+    const stage = stageWithBounds([element()], {
+      cameraBounds: { left: -100, right: 300, high: -60, low: 20 },
+    });
+    stage.bgDef.startZoom = 0.8;
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
@@ -1663,10 +1772,8 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     await vi.waitFor(() => {
       expect(drawComposition).toHaveBeenCalled();
     });
-
-    const canvas = root.querySelector<HTMLCanvasElement>("canvas");
-    // Overview mode: expanded well past the fixed 320x240 window.
-    expect(canvas?.width).toBeGreaterThan(320);
+    // Overview: halfway through the camera bounds.
+    expect(placeBGElements.mock.calls.at(-1)?.[2]).toMatchObject({ x: 100 });
 
     const group = findViewModeGroup(root);
     drawComposition.mockClear();
@@ -1675,22 +1782,21 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     await vi.waitFor(() => {
       expect(drawComposition).toHaveBeenCalled();
     });
+    expect(placeBGElements.mock.calls.at(-1)?.[2]).toEqual({
+      x: 0,
+      y: 0,
+      zoom: 0.8,
+    });
+    const canvas = root.querySelector<HTMLCanvasElement>("canvas");
     expect(canvas?.width).toBe(320);
     expect(canvas?.height).toBe(240);
-
-    // No bounding-box translation: the plan drawn in game-window mode places
-    // the element at exactly the position buildDrawPlan alone would have
-    // produced (stageXToCanvasX(1000, 320) = 160 + 1000 on X, untouched on
-    // Y), not shifted by a bbox origin the way overview mode would.
-    const call = drawComposition.mock.calls[0];
-    const plan = call?.[1] as { x: number; y: number }[];
-    expect(plan[0]?.x).toBe(1160);
-    expect(plan[0]?.y).toBe(1000);
   });
 
-  it("switching back to overview mode re-expands the canvas to the content bounding box", async () => {
+  it("switching back to overview mode asks for the overview camera again", async () => {
     const root = document.createElement("div");
-    const stage = stageWithBounds([element({ startX: 1000, startY: 1000 })]);
+    const stage = stageWithBounds([element()], {
+      cameraBounds: { left: -100, right: 300, high: -60, low: 20 },
+    });
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
@@ -1705,14 +1811,12 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const group = findViewModeGroup(root);
     changeViewMode(group, "game-window");
     await vi.waitFor(() => {
-      const canvas = root.querySelector<HTMLCanvasElement>("canvas");
-      expect(canvas?.width).toBe(320);
+      expect(placeBGElements.mock.calls.at(-1)?.[2]).toMatchObject({ x: 0 });
     });
 
     changeViewMode(group, "overview");
     await vi.waitFor(() => {
-      const canvas = root.querySelector<HTMLCanvasElement>("canvas");
-      expect(canvas?.width).toBeGreaterThan(320);
+      expect(placeBGElements.mock.calls.at(-1)?.[2]).toMatchObject({ x: 100 });
     });
   });
 

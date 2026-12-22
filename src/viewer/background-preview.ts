@@ -4,6 +4,7 @@ import {
   type BGBlendRequest,
   type WasmBridgeOptions,
   loadSpriteSheet as defaultLoadSpriteSheet,
+  placeBGElements as defaultPlaceBGElements,
   resolveAnimationFrames as defaultResolveAnimationFrames,
   resolveBGBlends as defaultResolveBGBlends,
   resolveBGCtrlState as defaultResolveBGCtrlState,
@@ -12,19 +13,24 @@ import {
 import type {
   BGAnimation,
   BGBlend,
+  BGCamera,
   BGCtrlState,
   BGElement,
+  BGPlacement,
+  ResolvedFrame,
   Sprite,
-  SpriteRef,
   StageData,
 } from "../wasm/types.ts";
 import {
-  computeStageBoundingBox,
-  translateDrawCommands,
-} from "./background-bounds.ts";
+  GAME_VIEW,
+  canvasFactor,
+  gameWindowCamera,
+  overviewCamera,
+} from "./background-camera.ts";
 import {
   type AnimClock,
   type AnimationFrameStatus,
+  CAMERA_PAN_SPEED_PX_PER_TICK,
   DEFAULT_BLEND,
   type DrawCommand,
   INITIAL_PLAYBACK_STATE,
@@ -37,6 +43,7 @@ import {
   collectSpriteRequests,
   resolveElementAction,
   resolveLocalCoordSize,
+  spriteInfoByElement,
   spriteRequestKey,
   stepAnimClock,
 } from "./background-composition.ts";
@@ -82,6 +89,8 @@ export interface BackgroundPreviewOptions {
   resolveAnimationFrames?: typeof defaultResolveAnimationFrames;
   /** Resolves the transparency each layer is drawn with (its blend factors and mask). Defaults to the real `stage` WASM bridge; injectable for testing. */
   resolveBGBlends?: typeof defaultResolveBGBlends;
+  /** Places every layer for the tick and the preview's camera (the `stage` module's `placeBGElements`). Defaults to the real bridge; injectable for testing. */
+  placeBGElements?: typeof defaultPlaceBGElements;
   /** Resolves the BGCtrl controller state of the current tick, once per tick, only for a stage that has controllers. Defaults to the real `stage` WASM bridge; injectable for testing. */
   resolveBGCtrlState?: typeof defaultResolveBGCtrlState;
   /** Forwarded to `resolveAnimationFrames` and `resolveBGCtrlState`; injectable for testing. */
@@ -331,6 +340,7 @@ export function renderBackgroundPreview(
   const resolveAnimationFramesFn =
     options.resolveAnimationFrames ?? defaultResolveAnimationFrames;
   const resolveBGBlendsFn = options.resolveBGBlends ?? defaultResolveBGBlends;
+  const placeBGElementsFn = options.placeBGElements ?? defaultPlaceBGElements;
   const resolveBGCtrlStateFn =
     options.resolveBGCtrlState ?? defaultResolveBGCtrlState;
   const hasControllers = (loadedStage.bgCtrlDefs ?? []).length > 0;
@@ -350,7 +360,11 @@ export function renderBackgroundPreview(
   let plan: DrawCommand[] = [];
   let spriteMetaByKey = new Map<string, Sprite>();
   let pixelsByKey = new Map<string, ResolvedSpritePixels>();
-  let resolvedSpriteByElementIndex = new Map<number, SpriteRef>();
+  let resolvedSpriteByElementIndex = new Map<number, ResolvedFrame>();
+  // Where each layer is drawn at the tick last resolved, from the module, in
+  // view pixels; `null` until it has answered once (an element is then not
+  // drawn), and kept as it was when a later answer fails.
+  let placements: readonly BGPlacement[] | null = null;
   let animationStatusByElementIndex: ReadonlyMap<number, AnimationFrameStatus> =
     new Map();
   // The controllers' state of the tick last resolved, one entry per element;
@@ -392,49 +406,77 @@ export function renderBackgroundPreview(
 
   const sffBytesNonNull = sffBytes ?? new Uint8Array();
 
+  // The view the layers are placed on and the canvas pixels per view pixel: a
+  // 2D stage is looked at through the game's 320 by 240 view, as large as its
+  // localcoord asks; a 3D stage's 2D layers keep the stage's own localcoord
+  // window, since its canvas shares a container with the 3D layer.
+  const view = hasModelLayer
+    ? { width: localCoordSize.width, height: localCoordSize.height }
+    : GAME_VIEW;
+  const factor = hasModelLayer ? 1 : canvasFactor(localCoordSize.width);
+
+  // The camera the module places the layers for: the pan on x, and for a 2D
+  // stage the game's starting camera (game window) or one that shows everything
+  // the game's camera can reach (overview). The pan moves once per tick, as the
+  // game's camera does, so a frame still inside a tick asks the module nothing.
+  function currentCamera(): BGCamera {
+    const panX =
+      Math.floor(playbackState.elapsedTicksExact) *
+      CAMERA_PAN_SPEED_PX_PER_TICK;
+    if (hasModelLayer) return { x: panX, y: 0, zoom: 1 };
+    if (viewMode === "game-window") {
+      return gameWindowCamera(loadedStage.bgDef, panX);
+    }
+    return overviewCamera(loadedStage, panX);
+  }
+
+  // What the module was last asked, to not ask it again for the same tick,
+  // camera and sprites (every call parses the whole stage in the module).
+  let lastPlacementRequest: string | null = null;
+
+  // Asks the module where every layer goes for the tick and camera. A failure
+  // (rejection or typed error) keeps the previous answer.
+  async function resolvePlacementsForCurrentTick(): Promise<void> {
+    const sprites = spriteInfoByElement(
+      elements,
+      spriteMetaByKey,
+      animationStatusByElementIndex,
+      resolvedSpriteByElementIndex,
+    );
+    const tick = Math.floor(playbackState.elapsedTicksExact);
+    const camera = currentCamera();
+    const request = JSON.stringify([tick, camera, sprites]);
+    if (request === lastPlacementRequest && placements !== null) return;
+    try {
+      const result = await placeBGElementsFn(
+        loadedStage,
+        tick,
+        camera,
+        view,
+        sprites,
+        options.stageBridgeOptions,
+      );
+      if (result.ok && result.placements.length === elements.length) {
+        placements = result.placements;
+        lastPlacementRequest = request;
+      }
+    } catch {
+      // The module could not answer this tick: the last placements are kept.
+    }
+  }
+
   function rebuildPlanAndDraw(): void {
-    const rawPlan = buildDrawPlan(
+    plan = buildDrawPlan(
       elements,
       spriteMetaByKey,
       pixelsByKey,
-      localCoordSize.width,
-      { x: playbackState.cameraX, y: 0 },
+      placements ?? [],
+      factor,
       animationStatusByElementIndex,
-      { x: loadedStage.bgDef.xScale, y: loadedStage.bgDef.yScale },
-      controllerStates,
       blendByElementIndex,
     );
-
-    let width: number;
-    let height: number;
-    if (hasModelLayer || viewMode === "game-window") {
-      // Backlog item 013: a 3D model-based stage's `stack` container also
-      // hosts the independent 3D `<wuik-viewport-3d>` layer — resizing it
-      // for a 2D overview would reshape that layer too. Out of scope here;
-      // stays exactly at today's fixed local-coordinate-space window.
-      //
-      // Backlog item 014: a 2D stage explicitly switched to "game window"
-      // mode shares this exact branch — same fixed window, same untranslated
-      // `rawPlan` — since that mode is defined as reproducing byte-for-byte
-      // the original pre-item-013 rendering. A 3D stage always takes this
-      // branch regardless of `viewMode`, which is how the toggle (never
-      // rendered for a 3D stage in the first place) is "forced" to
-      // game-window without needing its own separate flag.
-      width = localCoordSize.width;
-      height = localCoordSize.height;
-      plan = rawPlan;
-    } else {
-      const bbox = computeStageBoundingBox(
-        rawPlan,
-        localCoordSize.width,
-        localCoordSize.height,
-        loadedStage.cameraBounds,
-        loadedStage.stageBoundaries,
-      );
-      width = bbox.maxX - bbox.minX;
-      height = bbox.maxY - bbox.minY;
-      plan = translateDrawCommands(rawPlan, bbox.minX, bbox.minY);
-    }
+    const width = view.width * factor;
+    const height = view.height * factor;
 
     const sizeChanged =
       width !== lastCanvasWidth || height !== lastCanvasHeight;
@@ -636,6 +678,7 @@ export function renderBackgroundPreview(
       requestable.map((entry) => entry.index),
       new Map(requestable.map((entry) => [entry.index, entry.elapsedTicks])),
     );
+    await resolvePlacementsForCurrentTick();
   }
 
   // Asks the module for the blend of every drawn layer that has none yet, and
@@ -855,7 +898,7 @@ export function renderBackgroundPreview(
         if (next !== "overview" && next !== "game-window") return;
         if (next === viewMode) return;
         viewMode = next;
-        rebuildPlanAndDraw();
+        void resolvePlacementsForCurrentTick().then(rebuildPlanAndDraw);
       });
       localeRefreshers.push(() => {
         viewModeGroup.setAttribute(

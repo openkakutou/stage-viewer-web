@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadSpriteSheet,
   loadStage,
+  placeBGElements,
   resetWasmBridgeForTests,
   resolveAnimationFrames,
   resolveBGBlends,
@@ -109,6 +110,14 @@ describe("loadStage", () => {
       // A parallax element reads spriteno, not actionno.
       noSprite: false,
       noAction: true,
+      // Keys of stage v0.28: width and zoomdelta absent, no own motion.
+      widthTop: 0,
+      widthBottom: 0,
+      zoomDelta: null,
+      velocityX: 0,
+      velocityY: 0,
+      sinX: null,
+      sinY: null,
       // No trans, alpha or mask written: all absent (stage v0.26).
       trans: null,
       alpha: null,
@@ -172,8 +181,24 @@ describe("loadStage", () => {
     });
     expect(result.stage.animations?.["200"]).toEqual({
       frames: [
-        { sprite: { group: 0, image: 0 }, time: 10, blend: "" },
-        { sprite: { group: 0, image: 1 }, time: 5, blend: "" },
+        {
+          sprite: { group: 0, image: 0 },
+          time: 10,
+          blend: "",
+          offsetX: 0,
+          offsetY: 0,
+          flipH: false,
+          flipV: false,
+        },
+        {
+          sprite: { group: 0, image: 1 },
+          time: 5,
+          blend: "",
+          offsetX: 0,
+          offsetY: 0,
+          flipH: false,
+          flipV: false,
+        },
       ],
       loopStart: 0,
     });
@@ -265,8 +290,22 @@ describe("resolveAnimationFrames", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok result");
     expect(result.sprites).toEqual([
-      { group: 0, image: 0 },
-      { group: 0, image: 1 },
+      {
+        group: 0,
+        image: 0,
+        offsetX: 0,
+        offsetY: 0,
+        flipH: false,
+        flipV: false,
+      },
+      {
+        group: 0,
+        image: 1,
+        offsetX: 0,
+        offsetY: 0,
+        flipH: false,
+        flipV: false,
+      },
     ]);
   });
 
@@ -278,7 +317,16 @@ describe("resolveAnimationFrames", () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok result");
-    expect(result.sprites).toEqual([{ group: -1, image: -1 }]);
+    expect(result.sprites).toEqual([
+      {
+        group: -1,
+        image: -1,
+        offsetX: 0,
+        offsetY: 0,
+        flipH: false,
+        flipV: false,
+      },
+    ]);
   });
 
   it("resolves an animation with no frames to the blank sentinel, not an error, without affecting other requests in the same call", async () => {
@@ -299,8 +347,22 @@ describe("resolveAnimationFrames", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok result");
     expect(result.sprites).toEqual([
-      { group: -1, image: -1 },
-      { group: 2, image: 2 },
+      {
+        group: -1,
+        image: -1,
+        offsetX: 0,
+        offsetY: 0,
+        flipH: false,
+        flipV: false,
+      },
+      {
+        group: 2,
+        image: 2,
+        offsetX: 0,
+        offsetY: 0,
+        flipH: false,
+        flipV: false,
+      },
     ]);
   });
 });
@@ -592,6 +654,182 @@ describe("resolveSpritePixels", () => {
   });
 });
 
+describe("placeBGElements", () => {
+  const placeDef = [
+    "[StageInfo]",
+    "localcoord = 320,240",
+    "zoffset = 200",
+    "",
+    "[BGDef]",
+    "spr = stage0.sff",
+    "",
+    "[BG near]",
+    "type = normal",
+    "spriteno = 0,0",
+    "start = 10,20",
+    "",
+    "[BG row]",
+    "type = normal",
+    "spriteno = 0,0",
+    "start = 10,100",
+    "tile = 3",
+    "",
+  ].join("\n");
+  const sprite = {
+    width: 100,
+    height: 50,
+    axisX: 50,
+    axisY: 30,
+    offsetX: 0,
+    offsetY: 0,
+    flipH: false,
+    flipV: false,
+  };
+
+  async function placeStage() {
+    const result = await loadStage(textBytes(placeDef), testOptions);
+    if (!result.ok) throw new Error("expected ok result");
+    return result.stage;
+  }
+
+  it("places every element in one call, in element order, in view pixels", async () => {
+    const stage = await placeStage();
+
+    const result = await placeBGElements(
+      stage,
+      0,
+      { x: 0, y: 0, zoom: 1 },
+      { width: 320, height: 240 },
+      [sprite, sprite],
+      testOptions,
+    );
+
+    if (!result.ok) throw new Error(result.error);
+    // Worked by hand from Ikemen GO: x = 160 + 10 - 50, y = 20 - 30.
+    expect(result.placements[0]).toMatchObject({
+      drawn: true,
+      x: 120,
+      y: -10,
+      width: 100,
+      height: 50,
+    });
+    // tile = 3 on x only: copies at 120, 220 and 320, the last one off the view.
+    expect(result.placements[1]).toMatchObject({
+      firstX: 0,
+      countX: 2,
+      stepX: 100,
+      countY: 1,
+    });
+  });
+
+  it("moves a layer by the camera, and does not draw an element without a sprite entry", async () => {
+    const stage = await placeStage();
+
+    const result = await placeBGElements(
+      stage,
+      0,
+      { x: 40, y: 0, zoom: 1 },
+      { width: 320, height: 240 },
+      [sprite],
+      testOptions,
+    );
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.placements[0]?.x).toBe(80);
+    expect(result.placements[1]?.drawn).toBe(false);
+  });
+
+  it("does not send the stage's animations, which the module does not read to place layers, yet places the same", async () => {
+    const stage = await placeStage();
+    const animated = {
+      ...stage,
+      animations: {
+        "5": {
+          frames: [
+            {
+              sprite: { group: 0, image: 0 },
+              time: 10,
+              offsetX: 0,
+              offsetY: 0,
+              flipH: false,
+              flipV: false,
+            },
+          ],
+          loopStart: 0,
+        },
+      },
+    };
+    const module = (
+      globalThis as unknown as {
+        OpenKakutouStage: Record<string, (json: string) => unknown>;
+      }
+    ).OpenKakutouStage;
+    const direct = JSON.parse(
+      JSON.stringify(
+        module.placeBGElements(
+          JSON.stringify({
+            stage: animated,
+            tick: 3,
+            camera: { x: 40, y: 0, zoom: 1 },
+            view: { width: 320, height: 240 },
+            sprites: [sprite, sprite],
+          }),
+        ),
+      ),
+    );
+    const spy = vi.spyOn(module, "placeBGElements");
+
+    const result = await placeBGElements(
+      animated,
+      3,
+      { x: 40, y: 0, zoom: 1 },
+      { width: 320, height: 240 },
+      [sprite, sprite],
+      testOptions,
+    );
+
+    if (!result.ok) throw new Error(result.error);
+    const sent = JSON.parse(spy.mock.calls[0]?.[0] as string);
+    expect(sent.stage.animations).toBeNull();
+    expect(sent.stage.elements).toHaveLength(2);
+    expect(result.placements).toEqual(direct.placements);
+  });
+
+  it("returns the frame's offset and flips from resolveAnimationFrames", async () => {
+    const result = await resolveAnimationFrames(
+      [
+        {
+          animation: {
+            frames: [
+              {
+                sprite: { group: 3, image: 1 },
+                time: 5,
+                offsetX: 7,
+                offsetY: -2,
+                flipH: true,
+                flipV: false,
+              } as never,
+            ],
+            loopStart: 0,
+          },
+          elapsedTicks: 0,
+        },
+      ],
+      testOptions,
+    );
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.sprites[0]).toMatchObject({
+      group: 3,
+      image: 1,
+      offsetX: 7,
+      offsetY: -2,
+      flipH: true,
+      flipV: false,
+    });
+  });
+});
+
 describe("a module export that answers null after an internal error", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -630,6 +868,23 @@ describe("a module export that answers null after an internal error", () => {
     makeExportReturnNothing("resolveBGCtrlState");
 
     const result = await resolveBGCtrlState(loaded.stage, [0], testOptions);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("makes placeBGElements return a typed error", async () => {
+    const loaded = await loadStage(defBytes, testOptions);
+    if (!loaded.ok) throw new Error("expected ok result");
+    makeExportReturnNothing("placeBGElements");
+
+    const result = await placeBGElements(
+      loaded.stage,
+      0,
+      { x: 0, y: 0, zoom: 1 },
+      { width: 320, height: 240 },
+      [],
+      testOptions,
+    );
 
     expect(result.ok).toBe(false);
   });

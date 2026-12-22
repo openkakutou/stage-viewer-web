@@ -81,14 +81,18 @@ flowchart LR
   whether the stage is 2D or 3D, derived from `bgDef.modelFile` being
   empty or not — see
   `.vibe/decisions/002-stage-boundaries-shown-unconditionally-with-dimension-note.md`.
-  `background-composition.ts` (backlog items 004–005) is pure composition
-  logic — coordinate mapping, draw order, sprite request collection, the
-  parallax position formula, the time-based playback clock, and animation
-  frame classification — with no DOM/canvas/WASM involved, so it's fully
-  unit-testable on its own; see "Background preview composition" and
-  "Animated BG playback" below. `background-preview.ts` is the DOM/canvas
-  orchestration on top of it: a BG element list next to a composed canvas
-  preview, wrapped in `web-ui-kit`'s `<wuik-viewport>` for
+  `background-composition.ts` (backlog items 004–005, 024) is pure
+  composition logic — draw order, which sprite each element shows, sprite
+  request collection, the time-based playback clock, animation frame
+  classification and the draw plan built from the module's placements — with
+  no DOM/canvas/WASM involved, so it's fully unit-testable on its own. It does
+  not decide where a layer goes: the `stage` module does (`placeBGElements`,
+  backlog item 024); see "Background preview composition" and "Animated BG
+  playback" below. `background-camera.ts` (item 024) is the pure choice of
+  the camera the module is given. `blend-draw.ts` paints one placement on the
+  canvas (tiles, mirror, trapezoid, blend). `background-preview.ts` is the
+  DOM/canvas orchestration on top of them: a BG element list next to a
+  composed canvas preview, wrapped in `web-ui-kit`'s `<wuik-viewport>` for
   zoom/pan/reset-to-fit, plus a Play/Pause control driving a
   `requestAnimationFrame` playback loop. Both screens appear inline
   automatically once a stage loads, with no tab/sidebar navigation yet.
@@ -102,31 +106,17 @@ flowchart LR
   own canvas, when the loaded stage has one. Both `background-preview.ts`
   and `model-preview.ts` show a `<wuik-spinner>` (backlog item 015)
   alongside their own status text while their async decode/load is in
-  progress — `model-preview.ts` had no loading indicator at all before
-  this item. `background-bounds.ts`
-  (backlog item 012) is a further pure module computing the real content
-  bounding box — every drawn `DrawCommand` unioned with the stage's own
-  `cameraBounds`/`stageBoundaries` — kept separate from
-  `background-composition.ts` so that module's own tested draw-plan code
-  path stays untouched. Backlog item 013 wires it into `background-preview.ts`:
-  for a 2D-only stage, every redraw (initial load and every playback tick
-  alike, since a scrolling parallax element's position can shift the box)
-  resizes the canvas and its `<wuik-viewport>` container to that bounding
-  box instead of the stage's fixed declared screen size, so the whole
-  stage is visible and explorable via zoom/pan — the canvas is only
-  actually resized, and the viewport only re-fit, when the computed size
-  genuinely changed from the last redraw, so a user's manual zoom/pan is
-  never reset on a redraw whose visible extent didn't change. A stage with
-  a 3D model layer is explicitly excluded from this resizing (its
-  container also hosts the independent 3D viewport) and keeps the fixed
-  declared screen size unconditionally. Backlog item 014 adds an explicit
-  `<wuik-radio-group>` toggle (promoted alongside the Play/Pause button into
-  a `<wuik-toolbar>`) between this overview sizing and a "game window" mode
-  reproducing that same pre-013 fixed declared screen size — the closure-
-  scoped `viewMode` it drives shares the exact same fixed-window branch a 3D
-  stage already forces unconditionally, so a 3D stage's toggle-less,
-  always-fixed behavior falls out of that shared condition rather than a
-  separate code path. The toggle is not rendered at all for a 3D stage.
+  progress. The canvas of a 2D stage is always the game's 320 by 240 view
+  (times as many canvas pixels per view pixel as the stage's localcoord asks,
+  so 1280 by 720 art is drawn 4 times larger), and a `<wuik-radio-group>`
+  toggle (backlog item 014, in a `<wuik-toolbar>` with Play/Pause) chooses the
+  camera the module places the layers for: the "game window" is the camera the
+  game starts a round with (`startx`/`starty`, `startzoom`), the "overview" is
+  a camera that shows everything the game's camera can reach — centred on the
+  middle of the camera bounds and zoomed out until the bounds plus one view
+  fit the width, with the ground at the bottom (see `background-camera.ts`). A stage with a 3D model layer
+  has no toggle: its canvas is the stage's own localcoord window, as it shares
+  its container with the independent 3D viewport.
 
 ## WebAssembly dependency
 
@@ -177,67 +167,76 @@ rather than silently picking one.
 
 ## Background preview composition
 
-A stage's local coordinate space (`BGdef.localCoordWidth/Height`) has its
-origin at horizontal-center, top — derived from `stage`'s own documented
-`ZOffset` convention ("ground level's vertical distance from the top of
-the local coordinate space"). A BG element's sprite is drawn so its own
-axis (pivot) point lands exactly on the element's `(startX, startY)`
-position — the same pivot-relative-to-image-origin relationship the
-`character-viewer-web` animation player already uses for its own
-Clsn-box placement math, applied in the opposite direction here. Elements
-are composed back-to-front by a stable sort on `layerNo` (0 behind, 1 in
-front), preserving `.def` file order within a layer. See
-`.vibe/decisions/003-background-preview-composition-and-coordinate-mapping.md`
-for the full reasoning.
+Where each layer is drawn is decided by the `stage` module, not here
+(backlog item 024): `placeBGElements` takes the stage, the tick, a camera, the
+game's 320 by 240 view and the sprite each element shows (its size and axis
+from the sheet, and for an animated element its frame's offset and flips), and
+returns for every element, in view pixels, the quad of one copy (a trapezoid for
+a parallax layer), its tiles and its clip rectangle, as Ikemen GO draws it (see
+`stage`'s `docs/api.md`). It already applies `localcoord`, `hires`, `xscale`/
+`yscale`, `zoomdelta`, the parallax slope, the ground and the zoom; none of
+that is read in TypeScript any more. `background-composition.ts`
+(`spriteInfoByElement`) only chooses which sprite each element shows, and
+`buildDrawPlan` turns the answer into draw commands in canvas pixels, back to
+front by a stable sort on `layerNo` (0 behind, 1 in front, file order within a
+layer); an element the module does not draw (hidden or disabled by a
+controller, no sprite, a window off the view) gets no command. A reference
+that does not resolve in the sheet is a 32 by 32 placeholder, placed by the
+module like a sprite of that size.
 
-Sprite metadata (for axis/size, and to classify a reference valid or
-invalid) and pixel data both come from the `stage` WASM module
-(`loadSpriteSheet` and `resolveSprites`, through `src/wasm/bridge.ts`).
-A single batched `resolveSprites` call
-decodes every distinct sprite reference in the composition at once,
-rather than one call per element, including every frame's sprite an
-`"anim"` element's matching animation might show.
+`background-camera.ts` chooses the camera, in the module's units (`Pos[0]`,
+`Pos[1]` with the height already times the zoom, and the zoom):
 
-A stage authored at a higher resolution than its own local coordinate
-space (e.g. `Dengeki_Subway`) declares `[StageInfo]` `xscale`/`yscale`
-to be scaled back down at draw time — `resolveBgScale` (backlog item
-009) reads `BGdef.xScale`/`yScale` and falls back to `1` on `stage`'s
-documented zero-value landmine (unset when `[StageInfo]` is absent),
-the same guarded-default idiom `model-camera.ts`'s `resolveCameraParams`
-already uses for `[Camera]`. `buildDrawPlan` applies that factor to
-every element's position, axis offset, and drawn size — a stage with no
-such scaling (the common case, factor `1`) renders exactly as before.
-Because a decoded sprite's own pixel buffer can't be resampled by this
-math layer, `DrawCommand` carries the *scaled* draw size (`width`/
-`height`) separately from the *native* decoded size (`pixelWidth`/
-`pixelHeight`); `background-preview.ts` only takes the
-offscreen-canvas-plus-`drawImage` scaling path when the two actually
-differ, leaving the pre-existing unscaled `putImageData` output
-byte-for-byte untouched otherwise.
+- the **game window**: the camera at the start of a round, at the origin (the
+  module's positions are relative to `startx`/`starty`) with `startzoom`;
+- the **overview**: a camera that shows everything the game's camera can
+  reach, from its ground up. It is centred on the middle of the camera bounds
+  and zoomed out until the bounds plus one view at the widest zoom out
+  (`zoomout`) fit the width of the 320 by 240 canvas; the height of the bounds
+  does not drive the zoom, so a stage taller than the canvas at that zoom loses
+  what is above the top, never its ground. Its bottom edge is the bottom edge
+  of the game window at the camera's lowest position (`boundlow`): a layer with
+  delta 1 that touches the bottom of the game window there touches the bottom
+  of the overview. The `y` of the camera is worked from the module's placement
+  of such a layer (the ground, or with `zoomanchor` the bottom of the screen,
+  stays where it is when the zoom changes; `hires` halves the camera's effect;
+  a localcoord height other than 240 moves the ground by the aspect
+  correction), and is checked against the module in
+  `background-camera.module.test.ts`. The zoom can be below the game's own
+  `zoomout`, which Ikemen GO never reaches; it was checked once against the
+  real Ikemen GO on JB Jungle at zoom 0.37: the same picture as the module's.
+  On the 26 real 2D stages of the quick-versus collection the part above the
+  top of the canvas that the camera could reach is lost on Church Beach (265
+  pixels of 240), the 640 by 480 stages (Charros, ColdTour, Tango, Urban,
+  Yankee: 62 pixels) and Otherworldly Forest (61 pixels), all sky or
+  ceiling; the others have an empty band above what the camera can show.
 
-A `.def` whose `[StageInfo]` section omits `localcoord` entirely hits the
-same zero-value landmine (`stage`'s Go parser leaves
-`BGdef.localCoordWidth/Height` at `0` rather than applying MUGEN/Ikemen's
-own documented `320x240` default) — trusting the raw value used to
-collapse the whole composed preview to a literal 0x0 canvas for an
-otherwise valid stage. `resolveLocalCoordSize` (backlog item 016) guards
-it the same way `resolveBgScale`/`resolveCameraParams` already do;
-`background-preview.ts` resolves it once per render into a local
-`localCoordSize` binding used at every canvas-sizing/composition call
-site, rather than re-guarding at each one individually.
+Sprite metadata (axis and size, and whether a reference is valid) and pixel
+data both come from the `stage` WASM module (`loadSpriteSheet` and
+`resolveSprites`, through `src/wasm/bridge.ts`). A single batched
+`resolveSprites` call decodes every distinct sprite reference in the
+composition at once, including every frame's sprite an `"anim"` element's
+animation might show.
+
+The canvas is the view, 320 by 240, times `canvasFactor(localCoordWidth)`
+canvas pixels per view pixel, so art made for 640 or 1280 pixels across is not
+shrunk. `blend-draw.ts` (`paintPlacement`) paints each tile of a placement,
+mirrored when a size is negative, as a trapezoid when the top and bottom edges
+differ, cut to the clip rectangle, with the layer's blend. A `.def` whose
+`[StageInfo]` omits `localcoord` gets Ikemen GO's `320x240`
+(`resolveLocalCoordSize`, backlog item 016) before the factor is chosen.
 
 ## Animated BG playback
 
-Every element's drawn position is offset by a simulated camera
-(`resolveParallaxPosition`, mirroring `stage`'s own
-`ResolveParallaxPosition`): `startX/Y` plus the camera's own offset scaled
-by that element's `deltaX/deltaY` — a `"normal"` element's delta is simply
-`0` in practice, so the same formula applies uniformly rather than
-special-casing `"parallax"`-typed elements. The simulated camera and the
-playback clock (`PlaybackState`/`advancePlayback`) advance from real
-elapsed time, not "one rendered frame = one tick", clamped to a maximum
-per-step delta so a backgrounded/throttled tab resuming can't make
-playback jump ahead.
+The camera is panned by a simulated amount that moves once per tick, as the
+game's camera does (`CAMERA_PAN_SPEED_PX_PER_TICK`), and the module is asked
+for the placements at each tick, not computed here. The playback clock
+(`PlaybackState`/`advancePlayback`) advances from real elapsed time, not "one
+rendered frame = one tick", clamped to a maximum per-step delta so a
+backgrounded/throttled tab resuming can't make playback jump ahead. Because
+the module parses the whole stage at each call, the preview does not ask again
+for the same tick, camera and sprites, and sends the stage without its
+`animations` (placement does not read them).
 
 An `"anim"` element's current frame is resolved once per tick via a
 single batched call to the `stage` WASM module's own

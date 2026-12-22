@@ -22,9 +22,20 @@
 // With mask -1 (`blend.masked` false) Ikemen GO forces the sprite's alpha to 1
 // and keeps its colour premultiplied (src/shaders/sprite_lib.frag.glsl:126-133),
 // so a pixel is drawn as C * A, opaque: palette index 0 as black.
+//
+// Where the sprite goes is the module's `BGPlacement` (canvas pixels): copies
+// (tiles) of a quad whose top and bottom edges may differ in width and offset (a
+// parallax layer), possibly mirrored, cut to a clip rectangle. A rectangle is one
+// `drawImage`; a quad whose edges only slide (a shear) is one `drawImage` under a
+// skew transform, exact; a quad whose edges differ in width (a trapezoid) is cut
+// into horizontal bands one canvas pixel high, each drawn as a rectangle at the
+// width and offset of its middle (see `paintCopy`). Ikemen GO gives every
+// pixel row its own width; a band is within half of one band's change of it,
+// under a pixel for a floor that goes from 1000 to 500 wide in 300 rows.
 // shortcut: for a paletted sprite the colour of index 0 is not in the pixels
 // the module gives (it comes as (0,0,0,0)), so it is black here and the
 // palette's own colour there; upgrade when the module also gives that colour.
+import type { BGPlacement } from "../wasm/types.ts";
 import type { DrawCommand } from "./background-composition.ts";
 
 type SpriteCommand = Extract<DrawCommand, { kind: "sprite" }>;
@@ -109,6 +120,90 @@ function variantCanvas(
 const defaultCreateCanvas: CanvasFactory = () =>
   document.createElement("canvas");
 
+/** Tolerance, in canvas pixels, under which two edges count as equal. */
+const SAME_EDGE = 0.01;
+
+/**
+ * Paints one copy of the sprite `image` (`sw` by `sh` pixels) on a quad whose
+ * top edge starts at `left` and is `width` wide at `top`, `height` high, and
+ * whose bottom edge starts at `bottomLeft` and is `bottomWidth` wide. A negative
+ * width or height mirrors the sprite. The canvas transform is the identity
+ * before and after.
+ */
+export function paintCopy(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLCanvasElement,
+  sw: number,
+  sh: number,
+  quad: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    bottomLeft: number;
+    bottomWidth: number;
+  },
+): void {
+  const { left, top, width, height, bottomLeft, bottomWidth } = quad;
+  const sameWidth = Math.abs(bottomWidth - width) < SAME_EDGE;
+  if (sameWidth) {
+    // A rectangle, or a parallelogram when the bottom edge is shifted.
+    const shear = (bottomLeft - left) / sh;
+    ctx.setTransform(width / sw, 0, shear, height / sh, left, top);
+    ctx.drawImage(image, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return;
+  }
+  const bands = Math.max(1, Math.min(sh, Math.ceil(Math.abs(height))));
+  for (let band = 0; band < bands; band++) {
+    const from = band / bands;
+    const to = (band + 1) / bands;
+    const middle = (from + to) / 2;
+    const rowFrom = Math.round(from * sh);
+    const rows = Math.max(1, Math.round(to * sh) - rowFrom);
+    const bandLeft = left + middle * (bottomLeft - left);
+    const bandWidth = width + middle * (bottomWidth - width);
+    const bandTop = top + from * height;
+    const bandHeight = (to - from) * height;
+    ctx.setTransform(
+      bandWidth / sw,
+      0,
+      0,
+      bandHeight / rows,
+      bandLeft,
+      bandTop,
+    );
+    ctx.drawImage(image, 0, rowFrom, sw, rows, 0, 0, sw, rows);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/** Paints every copy (tile) `placement` asks for, cut to its clip rectangle by the caller. */
+export function paintPlacement(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLCanvasElement,
+  sw: number,
+  sh: number,
+  placement: BGPlacement,
+): void {
+  for (let j = placement.firstY; j < placement.firstY + placement.countY; j++) {
+    for (
+      let i = placement.firstX;
+      i < placement.firstX + placement.countX;
+      i++
+    ) {
+      paintCopy(ctx, image, sw, sh, {
+        left: placement.x + i * placement.stepX,
+        top: placement.y + j * placement.stepY,
+        width: placement.width,
+        height: placement.height,
+        bottomLeft: placement.bottomX + i * placement.bottomStepX,
+        bottomWidth: placement.bottomWidth,
+      });
+    }
+  }
+}
+
 /**
  * Draws a resolved sprite command with its blend. The canvas behind must be
  * opaque for `sub` and `subadd` (they read what is behind).
@@ -118,9 +213,13 @@ export function drawBlendedSprite(
   command: SpriteCommand,
   createCanvas: CanvasFactory = defaultCreateCanvas,
 ): void {
-  const { blend } = command;
+  const { blend, placement } = command;
   const src = blend.src / 255;
   const dst = blend.dst / 255;
+  const clipLeft = Math.floor(placement.clipX);
+  const clipTop = Math.floor(placement.clipY);
+  const clipRight = Math.ceil(placement.clipX + placement.clipW);
+  const clipBottom = Math.ceil(placement.clipY + placement.clipH);
 
   const draw = (
     variant: SpriteVariant,
@@ -131,18 +230,20 @@ export function drawBlendedSprite(
     if (!canvas) return;
     ctx.globalCompositeOperation = operation;
     ctx.globalAlpha = alpha;
-    ctx.drawImage(canvas, command.x, command.y, command.width, command.height);
+    paintPlacement(
+      ctx,
+      canvas,
+      command.pixelWidth,
+      command.pixelHeight,
+      placement,
+    );
   };
-  // Inverting a whole pixel rectangle that covers the sprite: B becomes 1 - B.
+  // Inverting the whole clip rectangle, which covers every copy: B becomes 1 - B.
   const invert = (): void => {
-    const left = Math.floor(command.x);
-    const top = Math.floor(command.y);
-    const right = Math.ceil(command.x + command.width);
-    const bottom = Math.ceil(command.y + command.height);
     ctx.globalCompositeOperation = "difference";
     ctx.globalAlpha = 1;
     ctx.fillStyle = "#fff";
-    ctx.fillRect(left, top, right - left, bottom - top);
+    ctx.fillRect(clipLeft, clipTop, clipRight - clipLeft, clipBottom - clipTop);
   };
   const subtract = (variant: SpriteVariant, alpha: number): void => {
     invert();
@@ -152,6 +253,9 @@ export function drawBlendedSprite(
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
+  ctx.beginPath();
+  ctx.rect(clipLeft, clipTop, clipRight - clipLeft, clipBottom - clipTop);
+  ctx.clip();
   if (blend.mode === "subadd") {
     if (dst > 0) subtract("gray", dst);
     if (src > 0) draw("color", "lighter", src);

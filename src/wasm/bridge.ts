@@ -16,10 +16,14 @@
 import type {
   BGAnimation,
   BGBlend,
+  BGCamera,
   BGCtrlState,
   BGElement,
+  BGPlacement,
+  BGSpriteInfo,
+  BGView,
+  ResolvedFrame,
   SpriteGroup,
-  SpriteRef,
   StageData,
   StageResult,
 } from "./types.ts";
@@ -48,7 +52,7 @@ export interface AnimationFrameRequest {
 
 /** The `{sprites, error}` shape returned synchronously by `OpenKakutouStage.resolveAnimationFrames`. */
 interface RawResolveAnimationFramesResult {
-  sprites: SpriteRef[] | null;
+  sprites: ResolvedFrame[] | null;
   error: string | null;
 }
 
@@ -69,6 +73,12 @@ interface RawResolveBGBlendsResult {
 /** The `{states, error}` shape returned synchronously by `OpenKakutouStage.resolveBGCtrlState`. */
 interface RawResolveBGCtrlStateResult {
   states: BGCtrlState[][] | null;
+  error: string | null;
+}
+
+/** The `{placements, error}` shape returned synchronously by `OpenKakutouStage.placeBGElements`. */
+interface RawPlaceBGElementsResult {
+  placements: BGPlacement[] | null;
   error: string | null;
 }
 
@@ -97,6 +107,7 @@ interface OpenKakutouStageGlobal {
   ): RawSpriteResult[] | null;
   resolveBGCtrlState(requestJSON: string): RawResolveBGCtrlStateResult | null;
   resolveBGBlends(requestsJSON: string): RawResolveBGBlendsResult | null;
+  placeBGElements(requestJSON: string): RawPlaceBGElementsResult | null;
   resolveAnimationFrames(
     requestsJSON: string,
   ): RawResolveAnimationFramesResult | null;
@@ -112,7 +123,7 @@ function noResultError(exportName: string): string {
  * `StageResult`'s own discriminated-union shape.
  */
 export type ResolveAnimationFramesResult =
-  | { ok: true; sprites: SpriteRef[] }
+  | { ok: true; sprites: ResolvedFrame[] }
   | { ok: false; error: string };
 
 /** Result of the typed `resolveBGCtrlState` wrapper: one `BGCtrlState[]` per requested tick. */
@@ -123,6 +134,11 @@ export type ResolveBGCtrlStateResult =
 /** Result of the typed `resolveBGBlends` wrapper: one `BGBlend` per request, in order. */
 export type ResolveBGBlendsResult =
   | { ok: true; blends: BGBlend[] }
+  | { ok: false; error: string };
+
+/** Result of the typed `placeBGElements` wrapper: one `BGPlacement` per element, in element order. */
+export type PlaceBGElementsResult =
+  | { ok: true; placements: BGPlacement[] }
   | { ok: false; error: string };
 
 export interface WasmBridgeOptions {
@@ -316,6 +332,25 @@ function stageToJSON(stage: StageData): string {
   return json;
 }
 
+// `placeBGElements` runs every tick of the preview and the module parses the
+// whole request each time, so it is sent the stage without its animations (the
+// biggest part of a stage with many frames; measured 63 ms to 3 ms per call on
+// JB Jungle): placement reads the elements, the camera bounds and the
+// controllers, and takes the sprite each element shows from `sprites`.
+// shortcut: relies on the module not reading `animations` to place layers
+// (stage v0.28.1, bg_place.go); upgrade by a handle the module keeps the parsed
+// stage in, if it offers one.
+const placementJSONCache = new WeakMap<StageData, string>();
+
+function stageForPlacementToJSON(stage: StageData): string {
+  let json = placementJSONCache.get(stage);
+  if (json === undefined) {
+    json = JSON.stringify({ ...stage, animations: null });
+    placementJSONCache.set(stage, json);
+  }
+  return json;
+}
+
 /**
  * Resolves what the stage's BGCtrl controllers make of every BG element at
  * each requested tick, in one batched WASM call (see `stage`'s
@@ -438,4 +473,41 @@ export async function resolveSpritePixels(
       height: entry.height,
     };
   });
+}
+
+/**
+ * Where each element's sprite is drawn for one tick and camera, in one WASM
+ * call (see `stage`'s `docs/wasm.md`, "Placing the layers"). `sprites` has one
+ * entry per `stage.elements` entry; an element without one is not drawn.
+ * `placements` has one entry per element, in order, in view pixels.
+ */
+export async function placeBGElements(
+  stage: StageData,
+  tick: number,
+  camera: BGCamera,
+  view: BGView,
+  sprites: readonly BGSpriteInfo[],
+  options: WasmBridgeOptions = {},
+): Promise<PlaceBGElementsResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().placeBGElements(
+    `{"stage":${stageForPlacementToJSON(stage)},"tick":${JSON.stringify(tick)},"camera":${JSON.stringify(camera)},"view":${JSON.stringify(view)},"sprites":${JSON.stringify(sprites)}}`,
+  );
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("placeBGElements") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.placements === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.placeBGElements returned neither placements nor an error",
+    };
+  }
+
+  return { ok: true, placements: raw.placements };
 }

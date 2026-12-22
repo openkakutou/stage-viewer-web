@@ -1,43 +1,20 @@
 // Pure composition logic for the background preview (backlog item 004) —
-// no DOM, no canvas, no WASM calls: coordinate mapping, draw order, and
-// sprite request collection, each independently testable. See
-// .vibe/decisions/003-background-preview-composition-and-coordinate-mapping.md
-// for the reasoning behind every formula here.
+// no DOM, no canvas, no WASM calls: draw order, which sprite each element
+// shows, and sprite request collection, each independently testable. Where a
+// layer is drawn is not decided here: the `stage` module places it
+// (`placeBGElements`, backlog item 024); this file only turns its answer into
+// draw commands.
 import type { Sprite } from "../wasm/types.ts";
 import type {
   BGAnimation,
   BGBlend,
   BGCtrlState,
   BGElement,
+  BGPlacement,
+  BGSpriteInfo,
+  ResolvedFrame,
   SpriteRef,
 } from "../wasm/types.ts";
-
-/**
- * Maps a stage-space X coordinate to a canvas pixel X coordinate. A stage's
- * local coordinate space has its origin at horizontal-center, top (derived
- * from `stage`'s own documented `ZOffset` convention — see the ADR above),
- * so stage x=0 lands at half the local coordinate width.
- */
-export function stageXToCanvasX(x: number, localCoordWidth: number): number {
-  return localCoordWidth / 2 + x;
-}
-
-/**
- * Resolves a stage's declared `[StageInfo]` `xscale`/`yscale` (backlog item
- * 009) to the factor actually applied when composing the scene, guarding
- * against `stage`'s own documented zero-value landmine: a `.def` with no
- * `[StageInfo]` section at all leaves `BGdef.XScale`/`YScale` at the Go
- * zero value `0` rather than the real MUGEN/Ikemen default of `1` (see
- * `stage`'s `.vibe/decisions/009`) — applying that literally would collapse
- * every element to a zero-size point, a worse regression than the bug this
- * item fixes. A negative or non-numeric value is equally nonsensical as a
- * drawing scale, so it falls back the same way. Mirrors
- * `model-camera.ts`'s own `resolveCameraParams` pattern for a degenerate
- * declared value.
- */
-export function resolveBgScale(rawScale: number): number {
-  return rawScale > 0 ? rawScale : 1;
-}
 
 /** MUGEN/Ikemen GO's own documented default local coordinate space, used when a `.def`'s `[StageInfo]` section omits `localcoord` entirely (see `resolveLocalCoordSize`). */
 const DEFAULT_LOCAL_COORD_WIDTH = 320;
@@ -76,43 +53,6 @@ export function resolveLocalCoordSize(bgDef: {
         ? bgDef.localCoordHeight
         : DEFAULT_LOCAL_COORD_HEIGHT,
   };
-}
-
-/**
- * The top-left canvas position to draw a decoded sprite at, so that the
- * sprite's own axis (pivot) point lands exactly on the element's
- * configured `(startX, startY)` position — the same pivot-relative-to-
- * image-origin relationship `character-viewer-web`'s animation player
- * already uses for Clsn-box placement, applied here in the opposite
- * direction (placing an image by its pivot, not placing a box relative to
- * an already-placed image).
- */
-export function computeSpriteTopLeft(
-  startX: number,
-  startY: number,
-  axisX: number,
-  axisY: number,
-): { x: number; y: number } {
-  return { x: startX - axisX, y: startY - axisY };
-}
-
-/**
- * Mirrors `stage`'s own `ResolveParallaxPosition` exactly: offsets an
- * element's raw configured position by how far the simulated camera has
- * moved, scaled by that element's own delta ratio. Applies uniformly to
- * every element type — `deltaX`/`deltaY` exist on the data model
- * regardless of `type`, and a delta of `0` (the common case for a
- * "normal" element) is a no-op offset, not a special case.
- */
-export function resolveParallaxPosition(
-  startX: number,
-  startY: number,
-  deltaX: number,
-  deltaY: number,
-  cameraX: number,
-  cameraY: number,
-): { x: number; y: number } {
-  return { x: startX + cameraX * deltaX, y: startY + cameraY * deltaY };
 }
 
 /** How many simulated MUGEN ticks the playback clock advances per real second — matches the org-wide ~60fps convention (see `game`'s own frame-budget docs) `.air`/`[Begin Action N]` frame `Time` values are authored against. */
@@ -372,8 +312,131 @@ export interface ResolvedSpritePixels {
   height: number;
 }
 
-/** Fixed placeholder box size (canvas pixels) for a reference the sheet has no metadata for at all. */
+/** Fixed placeholder box size (view pixels) for a reference the sheet has no metadata for at all, placed by the module like a sprite of that size with its axis in the middle. */
 export const PLACEHOLDER_SIZE = 32;
+
+const NOTHING_TO_PLACE: BGSpriteInfo = {
+  width: 0,
+  height: 0,
+  axisX: 0,
+  axisY: 0,
+  offsetX: 0,
+  offsetY: 0,
+  flipH: false,
+  flipV: false,
+};
+
+const PLACEHOLDER_SPRITE: BGSpriteInfo = {
+  ...NOTHING_TO_PLACE,
+  width: PLACEHOLDER_SIZE,
+  height: PLACEHOLDER_SIZE,
+  axisX: PLACEHOLDER_SIZE / 2,
+  axisY: PLACEHOLDER_SIZE / 2,
+};
+
+/** Which reference an element shows, or why it shows none. */
+function shownReference(
+  element: BGElement,
+  status: AnimationFrameStatus | undefined,
+):
+  | { kind: "none" }
+  | { kind: "placeholder" }
+  | { kind: "sprite"; ref: SpriteRef } {
+  if (element.type === "anim") {
+    if (!status || status.kind === "no-animation") {
+      return { kind: "placeholder" };
+    }
+    if (status.kind === "blank") return { kind: "none" };
+    return { kind: "sprite", ref: status.sprite };
+  }
+  return { kind: "sprite", ref: element.sprite };
+}
+
+/**
+ * What `placeBGElements` is told about each element: the size and axis of the
+ * sprite it shows (and its frame's offset and flips), a 32 by 32 box for a
+ * placeholder, nothing for an element that shows nothing. One entry per
+ * element, in element order. This only chooses the sprite; where it goes is the
+ * module's answer.
+ */
+export function spriteInfoByElement(
+  elements: readonly BGElement[],
+  spriteMetaByKey: ReadonlyMap<string, Sprite>,
+  animationStatusByElementIndex: ReadonlyMap<number, AnimationFrameStatus>,
+  frameByElementIndex: ReadonlyMap<number, ResolvedFrame>,
+): BGSpriteInfo[] {
+  return elements.map((element, index) => {
+    const shown = shownReference(
+      element,
+      animationStatusByElementIndex.get(index),
+    );
+    if (shown.kind === "none") return NOTHING_TO_PLACE;
+    if (shown.kind === "placeholder") return PLACEHOLDER_SPRITE;
+    const meta = spriteMetaByKey.get(
+      spriteRequestKey(shown.ref.group, shown.ref.image),
+    );
+    if (meta === undefined) return PLACEHOLDER_SPRITE;
+    const frame =
+      element.type === "anim" ? frameByElementIndex.get(index) : undefined;
+    return {
+      width: meta.width,
+      height: meta.height,
+      axisX: meta.axisX,
+      axisY: meta.axisY,
+      offsetX: frame?.offsetX ?? 0,
+      offsetY: frame?.offsetY ?? 0,
+      flipH: frame?.flipH ?? false,
+      flipV: frame?.flipV ?? false,
+    };
+  });
+}
+
+/** `placement` with every length multiplied by `factor` (view pixels to canvas pixels). */
+export function scalePlacement(
+  placement: BGPlacement,
+  factor: number,
+): BGPlacement {
+  return {
+    ...placement,
+    x: placement.x * factor,
+    y: placement.y * factor,
+    width: placement.width * factor,
+    height: placement.height * factor,
+    bottomX: placement.bottomX * factor,
+    bottomWidth: placement.bottomWidth * factor,
+    stepX: placement.stepX * factor,
+    bottomStepX: placement.bottomStepX * factor,
+    stepY: placement.stepY * factor,
+    clipX: placement.clipX * factor,
+    clipY: placement.clipY * factor,
+    clipW: placement.clipW * factor,
+    clipH: placement.clipH * factor,
+  };
+}
+
+/** The box (canvas pixels) one copy of a placed sprite covers, corners of the top and bottom edges included. */
+export function placementBox(placement: BGPlacement): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  const xs = [
+    placement.x,
+    placement.x + placement.width,
+    placement.bottomX,
+    placement.bottomX + placement.bottomWidth,
+  ];
+  const ys = [placement.y, placement.y + placement.height];
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return {
+    x,
+    y,
+    width: Math.max(...xs) - x,
+    height: Math.max(...ys) - y,
+  };
+}
 
 /** One instruction to draw either a decoded sprite or a placeholder tile at a canvas position. */
 export type DrawCommand =
@@ -381,21 +444,14 @@ export type DrawCommand =
       kind: "sprite";
       /** Index into the original (unsorted) elements array — ties a command back to its list row. */
       elementIndex: number;
+      /** The box of the first copy, canvas pixels: what a selection outline follows. */
       x: number;
       y: number;
-      /**
-       * On-canvas drawn size, after applying the stage's `xScale`/`yScale`
-       * (backlog item 009) — equal to `pixelWidth`/`pixelHeight` for a
-       * stage with no scaling (the default, and the common case), so an
-       * unscaled stage's draw output is unaffected.
-       */
       width: number;
       height: number;
-      /**
-       * The decoded sprite pixel buffer's own native size — always matches
-       * `pixels` exactly, independent of any draw-time scale, since the
-       * buffer itself is never resampled here.
-       */
+      /** Where and how the sprite is drawn, tiles and clip included, in canvas pixels. */
+      placement: BGPlacement;
+      /** The decoded sprite pixel buffer's own native size, matching `pixels` exactly. */
       pixelWidth: number;
       pixelHeight: number;
       pixels: Uint8Array;
@@ -413,67 +469,36 @@ export type DrawCommand =
 
 /**
  * Builds the ordered list of draw instructions for the composed scene — pure
- * data, no canvas/DOM involved, so the composition logic is fully testable
- * without a real (or stubbed) 2D rendering context.
+ * data, no canvas/DOM involved. `placements` is the module's answer for the
+ * tick (one per element, in view pixels), `factor` the canvas pixels per view
+ * pixel. Elements are drawn back to front by `layerNo`, same-layer ones in file
+ * order. An element the module does not draw (hidden or disabled by a
+ * controller, no sprite, a window off the view) gets no command.
  *
- * Every element's position is offset by the simulated camera via
- * `resolveParallaxPosition` (a no-op when `camera` is the default origin).
- * A `"normal"`/`"parallax"` element always draws its own static reference.
- * An `"anim"` element's `animationStatusByElementIndex` entry decides its
- * outcome: `"no-animation"` (including no entry at all — resolution simply
- * hasn't happened yet) draws a fixed placeholder; `"blank"` (the library's
- * own "nothing to draw this frame" sentinel) draws nothing; `"resolved"`
- * and `"unresolved-sprite"` both carry a concrete sprite reference and fall
- * through to the same resolution as a static element's reference below —
- * `"unresolved-sprite"` naturally lands on the "meta === undefined"
- * placeholder branch, same visual treatment a broken static reference gets.
- *
- * A reference (static or animation-resolved) that:
- * - resolves in both `spriteMetaByKey` (axis/size) and `pixelsByKey`
- *   (decoded pixels) → a `"sprite"` command, correctly axis-offset;
- * - resolves in `spriteMetaByKey` but not `pixelsByKey` (metadata says it
- *   exists, but the pixel decode itself failed) → a `"placeholder"`
- *   command sized/positioned from the real metadata, still axis-offset;
- * - resolves in neither (the sheet has no such sprite at all) →  a
- *   fixed-size `"placeholder"` command centered on the element's
- *   camera-offset position (no axis to offset by, since no metadata exists).
+ * What an element shows is decided as before: a `"normal"`/`"parallax"`
+ * element its own reference; an `"anim"` element its current frame's, or a
+ * placeholder when it has no animation, nothing for the library's blank
+ * sentinel. A reference that resolves in the sheet's metadata and in
+ * `pixelsByKey` is a `"sprite"` command; one with metadata but no decoded
+ * pixels is a `"placeholder"` of the sprite's own box; one in neither is the
+ * fixed 32 by 32 placeholder.
  */
 export function buildDrawPlan(
   elements: readonly BGElement[],
   spriteMetaByKey: ReadonlyMap<string, Sprite>,
   pixelsByKey: ReadonlyMap<string, ResolvedSpritePixels>,
-  localCoordWidth: number,
-  camera: { x: number; y: number } = { x: 0, y: 0 },
+  placements: readonly BGPlacement[],
+  factor: number,
   animationStatusByElementIndex: ReadonlyMap<
     number,
     AnimationFrameStatus
   > = new Map(),
-  /**
-   * The stage's own `[StageInfo]` `xscale`/`yscale` (backlog item 009),
-   * defaulting to `{x: 1, y: 1}` (no scaling) — the common case, and
-   * exactly today's behavior. Resolved through `resolveBgScale` before
-   * use, so a degenerate `0` (or negative/NaN) input never collapses the
-   * scene to a zero-size point.
-   */
-  scale: { x: number; y: number } = { x: 1, y: 1 },
-  /**
-   * What the BGCtrl controllers make of each element at the tick being
-   * drawn (one entry per `elements` entry, same order), or `null` for a
-   * stage without controllers / a tick whose resolution failed. An element
-   * not `visible` or not `enabled` is not drawn (Ikemen GO draws only
-   * `b.visible && b.enabled`, stage.go:2218); `offsetX`/`offsetY` are added
-   * to its start position before the stage scale and the parallax shift.
-   */
-  controllerStates: readonly BGCtrlState[] | null = null,
   /**
    * The blend of each element (`stage`'s `ResolveBGBlend`), by index in
    * `elements`. An element without an entry is drawn with `DEFAULT_BLEND`.
    */
   blendByElementIndex: ReadonlyMap<number, BGBlend> = new Map(),
 ): DrawCommand[] {
-  const xScale = resolveBgScale(scale.x);
-  const yScale = resolveBgScale(scale.y);
-
   const ordered = elements
     .map((element, elementIndex) => ({ element, elementIndex }))
     .sort(
@@ -491,94 +516,36 @@ export function buildDrawPlan(
     ) {
       continue;
     }
+    const placed = placements[elementIndex];
+    if (!placed?.drawn) continue;
+    const placement = scalePlacement(placed, factor);
+    const box = placementBox(placement);
 
-    const controllerState = controllerStates?.[elementIndex];
-    if (
-      controllerState &&
-      !(controllerState.visible && controllerState.enabled)
-    ) {
-      continue;
-    }
-    const offsetX = controllerState?.offsetX ?? 0;
-    const offsetY = controllerState?.offsetY ?? 0;
-
-    const position = resolveParallaxPosition(
-      (element.startX + offsetX) * xScale,
-      (element.startY + offsetY) * yScale,
-      element.deltaX,
-      element.deltaY,
-      camera.x,
-      camera.y,
+    const shown = shownReference(
+      element,
+      animationStatusByElementIndex.get(elementIndex),
     );
-
-    let spriteRef: SpriteRef;
-    if (element.type === "anim") {
-      const status = animationStatusByElementIndex.get(elementIndex);
-      if (!status || status.kind === "no-animation") {
-        commands.push({
-          kind: "placeholder",
-          elementIndex,
-          x:
-            stageXToCanvasX(position.x, localCoordWidth) -
-            (PLACEHOLDER_SIZE * xScale) / 2,
-          y: position.y - (PLACEHOLDER_SIZE * yScale) / 2,
-          width: PLACEHOLDER_SIZE * xScale,
-          height: PLACEHOLDER_SIZE * yScale,
-        });
-        continue;
-      }
-      if (status.kind === "blank") continue;
-      spriteRef = status.sprite;
-    } else {
-      spriteRef = element.sprite;
-    }
-
-    const key = spriteRequestKey(spriteRef.group, spriteRef.image);
-    const meta = spriteMetaByKey.get(key);
-
-    if (meta === undefined) {
-      commands.push({
-        kind: "placeholder",
-        elementIndex,
-        x:
-          stageXToCanvasX(position.x, localCoordWidth) -
-          (PLACEHOLDER_SIZE * xScale) / 2,
-        y: position.y - (PLACEHOLDER_SIZE * yScale) / 2,
-        width: PLACEHOLDER_SIZE * xScale,
-        height: PLACEHOLDER_SIZE * yScale,
-      });
+    if (shown.kind === "none") continue;
+    if (shown.kind === "placeholder") {
+      commands.push({ kind: "placeholder", elementIndex, ...box });
       continue;
     }
 
-    const topLeft = computeSpriteTopLeft(
-      position.x,
-      position.y,
-      meta.axisX * xScale,
-      meta.axisY * yScale,
-    );
-    const x = stageXToCanvasX(topLeft.x, localCoordWidth);
-    const y = topLeft.y;
+    const key = spriteRequestKey(shown.ref.group, shown.ref.image);
+    if (!spriteMetaByKey.has(key)) {
+      commands.push({ kind: "placeholder", elementIndex, ...box });
+      continue;
+    }
     const resolved = pixelsByKey.get(key);
-
     if (resolved === undefined) {
-      commands.push({
-        kind: "placeholder",
-        elementIndex,
-        x,
-        y,
-        width: meta.width * xScale,
-        height: meta.height * yScale,
-      });
+      commands.push({ kind: "placeholder", elementIndex, ...box });
       continue;
     }
-
     commands.push({
       kind: "sprite",
       elementIndex,
-      x,
-      y,
-      width: resolved.width * xScale,
-      height: resolved.height * yScale,
+      ...box,
+      placement,
       pixelWidth: resolved.width,
       pixelHeight: resolved.height,
       pixels: resolved.pixels,

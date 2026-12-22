@@ -1,264 +1,42 @@
-// Real-stage-corpus rendering sanity test (backlog item 010). Unlike every
-// other test in this file's neighborhood, this one runs the full real
-// pipeline (stage.wasm -> buildDrawPlan) against every `.def`
-// file in a local, machine-specific corpus of real, unmodified stages —
-// gated on the same `STAGE_CORPUS_DIR` env var the sibling `stage` repo's
-// own `corpus_compat_test.go` already uses (unset => skipped, never runs in
-// CI or on another machine). See docs/testing.md's "Real-stage-corpus
-// rendering sanity test" section for the full rationale, the threshold
-// derivation below, and this scan's latest results against the local
-// corpus.
-//
-// `stage`'s own corpus scan only proves a file *parses*. This one proves
-// the *parsed result renders sensibly* — the class of bug that let
-// `Dengeki_Subway.def` (a real corpus file) parse cleanly while its
-// composed preview showed one oversized, cropped fragment instead of a
-// coherent scene, because `[StageInfo]`'s `xscale`/`yscale` (backlog item
-// 009) wasn't applied in composition. Nothing in the rest of this test
-// suite — all hand-picked or synthetic fixtures — would ever have caught
-// that; this test exists so the next bug shaped like it is caught by a
-// test run instead of by a user noticing an empty-looking canvas.
+// Real-stage-corpus rendering sanity test (backlog item 010, reworked by item
+// 024). Unlike every other test in this file's neighborhood, this one runs the
+// full real pipeline (stage.wasm -> placeBGElements -> buildDrawPlan) against
+// every `.def` file in a local, machine-specific corpus of real, unmodified
+// stages — gated on the same `STAGE_CORPUS_DIR` env var the sibling `stage`
+// repo's own `corpus_compat_test.go` uses (unset => skipped, never runs in CI
+// or on another machine). `stage`'s own scan only proves a file *parses*; this
+// one proves the module's placement of every layer is usable by the preview:
+// every number finite, and a stage with sprites draws at least one of them on
+// the 320 by 240 view of the game's camera. Where a layer goes is checked
+// against Ikemen GO's pictures in `stage` (backlog 040), not re-derived here.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   loadSpriteSheet,
   loadStage,
+  placeBGElements,
   resolveAnimationFrames,
   resolveSpritePixels,
 } from "../wasm/bridge.ts";
 import type {
   BGAnimation,
   BGElement,
+  ResolvedFrame,
   Sprite,
-  SpriteRef,
 } from "../wasm/types.ts";
+import { GAME_VIEW, gameWindowCamera } from "./background-camera.ts";
 import {
-  DEFAULT_BLEND,
-  type DrawCommand,
   type ResolvedSpritePixels,
   buildDrawPlan,
   classifyAnimationElements,
   collectSpriteRequests,
-  resolveLocalCoordSize,
+  spriteInfoByElement,
   spriteRequestKey,
 } from "./background-composition.ts";
 
 const STAGE_CORPUS_DIR_ENV = "STAGE_CORPUS_DIR";
 const corpusDir = process.env[STAGE_CORPUS_DIR_ENV];
-
-// -----------------------------------------------------------------------
-// The bounds-sanity heuristic itself — see docs/testing.md for the full,
-// numbers-backed derivation. Kept local to this test file rather than
-// exported from background-composition.ts: it's a diagnostic for corpus
-// data, not part of the app's actual rendering behavior, mirroring how
-// `stage`'s own corpus_compat_test.go keeps its scan/report logic entirely
-// inside the test file rather than the library it exercises.
-// -----------------------------------------------------------------------
-
-/**
- * How far past a `[0, spaceSize]` interval a `[min, min+size]` interval
- * extends, as a multiple of `spaceSize` — `0` whenever the two overlap at
- * all, a positive number otherwise (however far past the near edge).
- */
-function nonOverlapDistanceRatio(
-  min: number,
-  size: number,
-  spaceSize: number,
-): number {
-  const max = min + size;
-  if (max < 0) return -max / spaceSize;
-  if (min > spaceSize) return (min - spaceSize) / spaceSize;
-  return 0;
-}
-
-/**
- * A `[StageInfo]` `localcoord` this repo has seen populated as the Go zero
- * value `0` when a `.def`'s `[StageInfo]` section omits `localcoord`
- * entirely (confirmed against 7 real corpus files during backlog item 010's
- * own development — see docs/testing.md). A zero-size local coordinate
- * space is nonsensical on its own regardless of any element:
- * `background-preview.ts` used to size its canvas directly from these raw
- * fields, collapsing the whole preview to a literal 0x0 canvas — backlog
- * item 016 fixed this by falling back to MUGEN/Ikemen GO's own documented
- * `320x240` default (`resolveLocalCoordSize`) at the point of use, so
- * `checkStageFile` below runs this check (and every composition call after
- * it) against the same resolved size the real app now actually renders
- * with, not the raw `.def` field.
- */
-function isLocalCoordDegenerate(
-  localCoordWidth: number,
-  localCoordHeight: number,
-): boolean {
-  return localCoordWidth <= 0 || localCoordHeight <= 0;
-}
-
-/**
- * `width`/`height` drawn at more than this multiple of the stage's own
- * `localCoordWidth`/`localCoordHeight`, in either dimension, counts as
- * "oversized" — calibrated above the largest ratio any legitimate element
- * reaches anywhere in the real 58-file local corpus (2.22x, a tall parallax
- * cloud layer in `Otherworldly Forest.def`) with comfortable headroom.
- */
-const OVERSIZED_RATIO = 3.5;
-
-/**
- * How far a drawn element may extend past the local coordinate rectangle,
- * as a multiple of that dimension's own size, before counting as
- * "offscreen" — calibrated above the largest overshoot any legitimate
- * *oversized* element reaches in the real corpus (well under 1x; see
- * docs/testing.md) while comfortably below the overshoot the historical
- * `xscale`/`yscale` bug reaches on its own affected elements (over 0.6x).
- */
-const OFFSCREEN_MARGIN_RATIO = 0.25;
-
-/**
- * Flags a resolved sprite's computed draw bounds as nonsensical relative to
- * the stage's own local coordinate space. Neither an oversized element nor
- * an offscreen-at-rest element is unusual on its own in real content (a
- * background layer wider than the visible screen, or a parallax layer
- * positioned to scroll into view later, are both completely normal) — the
- * two together is the actual signature of a broken scale factor, since a
- * missing scale multiplies both an element's position *and* its size by
- * the same erroneous amount. This is exactly the check that would have
- * caught backlog item 009's `xscale`/`yscale` bug: reproducing
- * `Dengeki_Subway.def`'s composition without its `0.35`/`0.35` scale
- * applied reaches up to 6.4x oversized *and* up to 1.06x offscreen on the
- * same elements, comfortably clearing both thresholds together, while no
- * real corpus file does so today (see docs/testing.md for the full
- * numbers).
- */
-function isDrawBoundsNonsensical(
-  command: DrawCommand & { kind: "sprite" },
-  localCoordWidth: number,
-  localCoordHeight: number,
-): boolean {
-  const sizeRatio = Math.max(
-    command.width / localCoordWidth,
-    command.height / localCoordHeight,
-  );
-  if (sizeRatio <= OVERSIZED_RATIO) return false;
-
-  const overshootX = nonOverlapDistanceRatio(
-    command.x,
-    command.width,
-    localCoordWidth,
-  );
-  const overshootY = nonOverlapDistanceRatio(
-    command.y,
-    command.height,
-    localCoordHeight,
-  );
-  return (
-    overshootX > OFFSCREEN_MARGIN_RATIO || overshootY > OFFSCREEN_MARGIN_RATIO
-  );
-}
-
-describe("isDrawBoundsNonsensical", () => {
-  const localCoordWidth = 320;
-  const localCoordHeight = 240;
-
-  it("does not flag a normally-sized, on-canvas sprite", () => {
-    const command: DrawCommand & { kind: "sprite" } = {
-      kind: "sprite",
-      elementIndex: 0,
-      x: 40,
-      y: 20,
-      width: 240,
-      height: 180,
-      pixelWidth: 240,
-      pixelHeight: 180,
-      pixels: new Uint8Array(0),
-      blend: DEFAULT_BLEND,
-    };
-
-    expect(
-      isDrawBoundsNonsensical(command, localCoordWidth, localCoordHeight),
-    ).toBe(false);
-  });
-
-  it("does not flag a large parallax layer that is oversized but stays on-canvas (real corpus shape)", () => {
-    // Mirrors Otherworldly Forest.def's own tallest cloud parallax layer:
-    // legitimately taller than the local coordinate space (2.22x), and
-    // parked above the canvas at rest, but well within this check's
-    // offscreen margin.
-    const command: DrawCommand & { kind: "sprite" } = {
-      kind: "sprite",
-      elementIndex: 4,
-      x: 47,
-      y: -190,
-      width: 427,
-      height: 400,
-      pixelWidth: 427,
-      pixelHeight: 400,
-      pixels: new Uint8Array(0),
-      blend: DEFAULT_BLEND,
-    };
-
-    expect(
-      isDrawBoundsNonsensical(command, localCoordWidth, localCoordHeight),
-    ).toBe(false);
-  });
-
-  it("flags an element reproducing the historical xscale/yscale bug (oversized and offscreen together)", () => {
-    // Dengeki_Subway.def's own "ground" element, composed with its
-    // 0.35/0.35 [StageInfo] scale *not* applied — the exact real-world
-    // regression backlog item 009 fixed and this test exists to catch a
-    // future repeat of.
-    const command: DrawCommand & { kind: "sprite" } = {
-      kind: "sprite",
-      elementIndex: 9,
-      x: -864,
-      y: 460,
-      width: 2048,
-      height: 1024,
-      pixelWidth: 2048,
-      pixelHeight: 1024,
-      pixels: new Uint8Array(0),
-      blend: DEFAULT_BLEND,
-    };
-
-    expect(
-      isDrawBoundsNonsensical(command, localCoordWidth, localCoordHeight),
-    ).toBe(true);
-  });
-
-  it("does not flag an oversized element that is also off canvas, when both stay under this check's thresholds", () => {
-    // An element every bit as oversized as the flagged case above, but
-    // only modestly offscreen — below OFFSCREEN_MARGIN_RATIO, so on its
-    // own this isn't the compounded shape the check targets.
-    const command: DrawCommand & { kind: "sprite" } = {
-      kind: "sprite",
-      elementIndex: 1,
-      x: 0,
-      y: 0,
-      width: 2000,
-      height: 200,
-      pixelWidth: 2000,
-      pixelHeight: 200,
-      pixels: new Uint8Array(0),
-      blend: DEFAULT_BLEND,
-    };
-
-    expect(
-      isDrawBoundsNonsensical(command, localCoordWidth, localCoordHeight),
-    ).toBe(false);
-  });
-});
-
-describe("isLocalCoordDegenerate", () => {
-  it("flags a zero-value localCoordWidth/Height", () => {
-    expect(isLocalCoordDegenerate(0, 0)).toBe(true);
-  });
-
-  it("flags only one dimension being zero", () => {
-    expect(isLocalCoordDegenerate(320, 0)).toBe(true);
-  });
-
-  it("does not flag a normal, positive local coordinate space", () => {
-    expect(isLocalCoordDegenerate(320, 240)).toBe(false);
-  });
-});
 
 // -----------------------------------------------------------------------
 // The corpus scan itself.
@@ -336,17 +114,6 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
   // with (a raw 0x0 `.def` field falls back to MUGEN/Ikemen GO's 320x240
   // default), not the raw `.def` field — a `.def` genuinely omitting
   // `localcoord` is expected, no longer a degenerate stage.
-  const localCoordSize = resolveLocalCoordSize(stage.bgDef);
-
-  if (isLocalCoordDegenerate(localCoordSize.width, localCoordSize.height)) {
-    return {
-      status: "failed",
-      problems: [
-        `resolved local coordinate size is ${localCoordSize.width}x${localCoordSize.height} (raw .def localcoord: ${stage.bgDef.localCoordWidth}x${stage.bgDef.localCoordHeight}) — a zero-size local coordinate space collapses the whole composed preview to nothing`,
-      ],
-    };
-  }
-
   const referencedSprite = stage.bgDef.spriteFile;
   if (!referencedSprite) {
     return { status: "skipped", reason: "no sprite sheet reference" };
@@ -405,7 +172,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
   // block, mirroring background-preview.ts's own first-render behavior —
   // a real stage's animated element must show a sensible frame immediately,
   // not just once Play is clicked.
-  const resolvedSpriteByElementIndex = new Map<number, SpriteRef>();
+  const resolvedSpriteByElementIndex = new Map<number, ResolvedFrame>();
   const requestable = elements
     .map((element, index) => ({ element, index }))
     .filter(({ element }) => element.type === "anim")
@@ -446,31 +213,64 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
     spriteMetaByKey,
   );
 
+  const sprites = spriteInfoByElement(
+    elements,
+    spriteMetaByKey,
+    animationStatusByElementIndex,
+    resolvedSpriteByElementIndex,
+  );
+  const placed = await placeBGElements(
+    stage,
+    0,
+    gameWindowCamera(stage.bgDef, 0),
+    GAME_VIEW,
+    sprites,
+    stageBridgeOptions,
+  );
+  if (!placed.ok) {
+    return { status: "failed", problems: [`placeBGElements: ${placed.error}`] };
+  }
+
+  const problems: string[] = [];
+  placed.placements.forEach((placement, index) => {
+    const numbers = Object.values(placement).filter(
+      (value): value is number => typeof value === "number",
+    );
+    if (!numbers.every(Number.isFinite)) {
+      problems.push(
+        `element "${elements[index]?.name ?? index}" (index ${index}): a placement number is not finite`,
+      );
+    }
+  });
   const plan = buildDrawPlan(
     elements,
     spriteMetaByKey,
     pixelsByKey,
-    localCoordSize.width,
-    { x: 0, y: 0 },
+    placed.placements,
+    1,
     animationStatusByElementIndex,
-    { x: stage.bgDef.xScale, y: stage.bgDef.yScale },
   );
-
-  const problems: string[] = [];
-  for (const command of plan) {
-    if (command.kind !== "sprite") continue; // a broken/unresolved reference — not "a real sprite", out of scope here
-    if (
-      isDrawBoundsNonsensical(
-        command,
-        localCoordSize.width,
-        localCoordSize.height,
-      )
-    ) {
-      const element = elements[command.elementIndex];
-      problems.push(
-        `element "${element?.name ?? command.elementIndex}" (index ${command.elementIndex}): drawn at ${command.width}x${command.height} px, position (${command.x}, ${command.y}), vs. local coord ${localCoordSize.width}x${localCoordSize.height}`,
-      );
-    }
+  const spritesOnView = plan.filter(
+    (command) =>
+      command.kind === "sprite" &&
+      command.x < GAME_VIEW.width &&
+      command.x + command.width > 0 &&
+      command.y < GAME_VIEW.height &&
+      command.y + command.height > 0,
+  );
+  const hasPixels = elements.some((element, index) => {
+    const info = sprites[index];
+    return (
+      (element.type === "normal" ||
+        element.type === "parallax" ||
+        element.type === "anim") &&
+      info !== undefined &&
+      info.width > 0 &&
+      pixelsByKey.size > 0
+    );
+  });
+  if (hasPixels && spritesOnView.length === 0) {
+    problems.push("no sprite is drawn on the game's 320x240 view at its start");
   }
 
   return problems.length > 0
@@ -480,7 +280,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
 
 describe("real stage corpus rendering sanity scan", () => {
   it.skipIf(!corpusDir)(
-    "flags any real corpus stage whose composed draw plan is nonsensical relative to its own local coordinate space",
+    "places every real corpus stage's layers with finite numbers and shows a sprite on the game's view",
     async () => {
       const defFiles = findDefFilesRecursively(corpusDir as string);
       expect(defFiles.length).toBeGreaterThan(0);
@@ -503,7 +303,7 @@ describe("real stage corpus rendering sanity scan", () => {
       }
 
       console.log(
-        `corpus rendering sanity scan: ${defFiles.length} .def files under ${corpusDir} — ${checked} checked, ${skipped.length} skipped, ${failed.length} failed`,
+        `corpus placement scan: ${defFiles.length} .def files under ${corpusDir} — ${checked} checked, ${skipped.length} skipped, ${failed.length} failed`,
       );
       if (skipped.length > 0) {
         console.log(`skipped:\n${skipped.join("\n")}`);
@@ -511,7 +311,7 @@ describe("real stage corpus rendering sanity scan", () => {
 
       if (failed.length > 0) {
         throw new Error(
-          `${failed.length} real corpus stage(s) produced a nonsensical composed draw plan:\n${failed.join("\n")}`,
+          `${failed.length} real corpus stage(s) produced an unusable placement:\n${failed.join("\n")}`,
         );
       }
     },

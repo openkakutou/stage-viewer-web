@@ -13,6 +13,68 @@ export interface SpriteRef {
   image: number;
 }
 
+/**
+ * The sprite an animated element shows, with its frame's offset and flips
+ * (stage v0.28+): what `resolveAnimationFrames` returns per request.
+ */
+export interface ResolvedFrame extends SpriteRef {
+  offsetX?: number;
+  offsetY?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+}
+
+/** The camera `placeBGElements` places the layers for (stage's `BGCamera`): Ikemen GO's `Pos[0]`, `Pos[1]` (height times the zoom, down positive) and zoom, in view pixels. */
+export interface BGCamera {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** The view the layers are placed on (stage's `BGView`): the game's width and height, 320 by 240. */
+export interface BGView {
+  width: number;
+  height: number;
+}
+
+/** The sprite an element shows, for `placeBGElements` (stage's `BGSprite`): size and axis from the sheet, frame offset and flips for an action. */
+export interface BGSpriteInfo {
+  width: number;
+  height: number;
+  axisX: number;
+  axisY: number;
+  offsetX: number;
+  offsetY: number;
+  flipH: boolean;
+  flipV: boolean;
+}
+
+/**
+ * Where and how one element's sprite is drawn, in view pixels (stage's
+ * `BGPlacement`, see stage's `docs/api.md`): the quad of one copy, its tiles
+ * and its clip rectangle.
+ */
+export interface BGPlacement {
+  drawn: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  bottomX: number;
+  bottomWidth: number;
+  firstX: number;
+  countX: number;
+  stepX: number;
+  bottomStepX: number;
+  firstY: number;
+  countY: number;
+  stepY: number;
+  clipX: number;
+  clipY: number;
+  clipW: number;
+  clipH: number;
+}
+
 /** Stage-level settings (`[BGDef]`, `[StageInfo]`, `[Camera]` sections). */
 export interface BGdef {
   spriteFile: string;
@@ -40,6 +102,19 @@ export interface BGdef {
    */
   xScale: number;
   yScale: number;
+  /** Camera start and zoom range (`[Camera]`), as the module gives them; read by `viewer/background-camera.ts`. */
+  cameraStartX?: number;
+  cameraStartY?: number;
+  startZoom?: number | null;
+  zoomInDelay?: number | null;
+  /** What the module resolved for the ground (`zoffsetlink` applied), in stage units; read by `viewer/background-camera.ts`. */
+  resolvedZOffset?: number;
+  hires?: boolean;
+  autoZoom?: boolean;
+  zoomAnchorBottom?: boolean | null;
+  overdrawLow?: number;
+  cutHigh?: number;
+  cutLow?: number | null;
 }
 
 /** One displayed frame within a `BGAnimation`: which sprite to show and how long (in ticks) to hold it. */
@@ -48,6 +123,11 @@ export interface BGAnimFrame {
   time: number;
   /** The frame's transparency field as written (`A`, `AS128D64`, `SS`...); empty when absent (stage v0.26+). */
   blend?: string;
+  /** The frame's `x` and `y` and its `H`/`V` flips (stage v0.28+). */
+  offsetX?: number;
+  offsetY?: number;
+  flipH?: boolean;
+  flipV?: boolean;
 }
 
 /**
