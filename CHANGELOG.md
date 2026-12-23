@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 ### Changed
 
 - The app is redone as `character-viewer-web` 0.20.0 and `lifebar-viewer-web` are, on `web-ui-kit` 0.24.0: a launch screen (what the app does, the kit's folder drop zone, one line per section), then a toolbar (the stage's name, "Open another stage...", the language) and four sections: Preview, Layers, Details and Files. The stage is the largest thing on screen at 1440, 1024 and 390 wide, sized to the room left and kept to its own shape. The overview/game window choice is a labelled select. A folder with several `.def` files asks which one with the kit's radio group, and a folder that fails to load puts the drop zone in its error look.
@@ -131,7 +133,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/openkakutou/stage-viewer-web/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/openkakutou/stage-viewer-web/compare/v0.13.0...v0.13.1
