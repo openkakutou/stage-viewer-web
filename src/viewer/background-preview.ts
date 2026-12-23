@@ -608,6 +608,7 @@ export function renderBackgroundPreview(
       },
       onStep: () => {
         playbackState = stepPlayback(playbackState);
+        modelControl?.step();
         void redrawAtCurrentTick();
       },
       onReset: () => {

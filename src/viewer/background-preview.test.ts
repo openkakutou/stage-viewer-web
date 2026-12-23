@@ -1065,6 +1065,41 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
     expect(call?.[3]).toBe(true); // hasModelLayer
   });
 
+  it("steps the model along with the 2D layers when Step is clicked on a stage that has both", async () => {
+    const root = document.createElement("div");
+    const drawComposition = vi.fn();
+    const control = {
+      setPlaying: vi.fn(),
+      step: vi.fn(),
+      reset: vi.fn(),
+      setViewMode: vi.fn(),
+    };
+
+    renderBackgroundPreview(
+      root,
+      stageWith([element({ name: "sky" })]),
+      new Uint8Array(),
+      {
+        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+        resolveSpritePixels: stubResolveSpritePixels([
+          onePixelResult[0],
+        ] as SpritePixelResult[]),
+        drawComposition,
+        renderModelPreview: vi.fn().mockReturnValue(control),
+        modelAssets: successModel,
+      },
+    );
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
+    const step = Array.from(root.querySelectorAll("wuik-button")).find(
+      (b) => b.textContent === "Step",
+    ) as HTMLElement;
+    step.click();
+
+    expect(control.step).toHaveBeenCalledTimes(1);
+  });
+
   it("still mounts the 3D renderer (which shows its own failure banner) and the mode badge when asset resolution failed", async () => {
     const root = document.createElement("div");
     const renderModelPreview = vi.fn();
@@ -1105,6 +1140,33 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
     expect(
       root.querySelector(".background-preview__model-layer"),
     ).not.toBeNull();
+  });
+
+  it("steps the model one tick with Step, and turns Step off while it plays, for a model-only stage", () => {
+    const root = document.createElement("div");
+    const control = {
+      setPlaying: vi.fn(),
+      step: vi.fn(),
+      reset: vi.fn(),
+      setViewMode: vi.fn(),
+    };
+    const renderModelPreview = vi.fn().mockReturnValue(control);
+
+    renderBackgroundPreview(root, stageWith([]), new Uint8Array(), {
+      renderModelPreview,
+      modelAssets: successModel,
+    });
+    const buttons = Array.from(root.querySelectorAll("wuik-button"));
+    const labelled = (label: string) =>
+      buttons.find((b) => b.textContent === label) as HTMLElement;
+
+    labelled("Step").click();
+    expect(control.step).toHaveBeenCalledTimes(1);
+
+    labelled("Play").click();
+    expect(labelled("Step").hasAttribute("disabled")).toBe(true);
+    labelled("Pause").click();
+    expect(labelled("Step").hasAttribute("disabled")).toBe(false);
   });
 
   it("shows the plain empty state, with no 3D layer, for a stage with neither 2D elements nor model data", () => {

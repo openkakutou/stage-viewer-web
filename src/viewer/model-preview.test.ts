@@ -124,6 +124,101 @@ function originPixel(
   return 160 + (160 * (m[0] * x + m[12])) / (m[3] * x + m[15]);
 }
 
+/** Where the model point (0, 0, 0) lands vertically in the 320x240 view, through the camera of the last render. */
+function originPixelY(renderer: {
+  render: { mock: { calls: unknown[][] } };
+}): number {
+  const camera = renderer.render.mock.calls.at(-1)?.[1] as {
+    projectionMatrix: { elements: number[] };
+  };
+  const m = camera.projectionMatrix.elements;
+  return 120 - (120 * m[13]) / m[15];
+}
+
+/** A mounted preview with a real animated node (it moves 6 units in one second, so 0.1 a tick), a manual frame clock and the camera bounds given. */
+async function mountMovable(
+  cameraBounds: StageData["cameraBounds"],
+  options: { bgDef?: Partial<BGdef> } = {},
+) {
+  const root = document.createElement("div");
+  const renderer = fakeRenderer();
+  const node = new Object3D();
+  const scene = new Object3D();
+  scene.add(node);
+  const loadGLTF = vi.fn().mockResolvedValue({
+    scene,
+    source: {
+      parser: { json: {}, associations: new Map(), getDependency: vi.fn() },
+      scenes: [scene],
+      animations: [
+        {
+          enabled: true,
+          loopCount: -1,
+          channels: [
+            {
+              node: 0,
+              path: "translation",
+              interpolation: "LINEAR",
+              times: [0, 1],
+              size: 3,
+              values: [0, 0, 0, 6, 0, 0],
+            },
+          ],
+        },
+      ],
+      nodes: new Map([[0, node]]),
+    },
+  });
+  const rafState: { callback: FrameRequestCallback | null } = {
+    callback: null,
+  };
+  const control = renderModelPreview(
+    root,
+    stage({
+      bgDef: bgDef({
+        fov: 90,
+        near: 1,
+        far: 100,
+        resolvedZOffset: 120,
+        ...options.bgDef,
+      }),
+      model: model({ offsetZ: -1 }),
+      cameraBounds,
+    }),
+    successAssets(),
+    {
+      createRenderer: vi.fn().mockReturnValue(renderer),
+      loadGLTF,
+      requestAnimationFrame: (cb) => {
+        rafState.callback = cb;
+        return 1;
+      },
+      cancelAnimationFrame: vi.fn(),
+    },
+  );
+  await vi.waitFor(() => {
+    expect(renderer.render).toHaveBeenCalled();
+  });
+  const viewport = root.querySelector(
+    ".model-preview__viewport",
+  ) as HTMLElement;
+  const canvas = viewport.querySelector("canvas") as HTMLCanvasElement;
+  Object.defineProperty(canvas, "clientWidth", { value: 320 });
+  /** Runs the frame that was asked for, if one was. */
+  const frame = (timestamp = 0): void => {
+    const callback = rafState.callback;
+    rafState.callback = null;
+    callback?.(timestamp);
+  };
+  const press = (key: string): void => {
+    viewport.dispatchEvent(
+      new KeyboardEvent("keydown", { key, cancelable: true }),
+    );
+    frame();
+  };
+  return { control, renderer, node, viewport, frame, press };
+}
+
 describe("renderModelPreview — no 3D content", () => {
   it("renders nothing for a null stage", () => {
     const root = document.createElement("div");
@@ -568,5 +663,107 @@ describe("renderModelPreview — success path", () => {
 
     expect(renderer.dispose).toHaveBeenCalled();
     expect(root.children.length).toBe(0);
+  });
+});
+
+describe("renderModelPreview — camera keys, vertical drag and Step", () => {
+  const bounds = { left: -5, right: 5, high: -3, low: 20 };
+
+  it("moves the camera 8 stage units with an arrow key, and stops at the stage's bounds", async () => {
+    const { renderer, press } = await mountMovable({
+      left: -20,
+      right: 12,
+      high: 0,
+      low: 0,
+    });
+    press("ArrowRight");
+    // The camera went 8 right: the origin lands 8 pixels left of the centre.
+    expect(originPixel(renderer, 0)).toBeCloseTo(152, 3);
+    press("ArrowRight");
+    // The right bound is 12: the second press stops there.
+    expect(originPixel(renderer, 0)).toBeCloseTo(148, 3);
+    for (let i = 0; i < 5; i++) press("ArrowLeft");
+    // The left bound is -20.
+    expect(originPixel(renderer, 0)).toBeCloseTo(180, 3);
+  });
+
+  it("moves the camera up and down within boundhigh and boundlow", async () => {
+    const { renderer, press } = await mountMovable(bounds);
+    const start = originPixelY(renderer);
+    press("ArrowDown");
+    // The camera went 8 down: the picture goes 8 pixels up.
+    expect(originPixelY(renderer)).toBeCloseTo(start - 8, 3);
+    press("ArrowUp");
+    press("ArrowUp");
+    // boundhigh is -3: the camera stops 3 above where it started.
+    expect(originPixelY(renderer)).toBeCloseTo(start + 3, 3);
+    for (let i = 0; i < 5; i++) press("ArrowDown");
+    // boundlow is 20.
+    expect(originPixelY(renderer)).toBeCloseTo(start - 20, 3);
+  });
+
+  it("moves the camera up and down when the viewport is dragged vertically, inside the bounds", async () => {
+    const { renderer, viewport, frame } = await mountMovable(bounds);
+    const start = originPixelY(renderer);
+    viewport.dispatchEvent(
+      new MouseEvent("pointerdown", { clientX: 0, clientY: 100 }),
+    );
+    viewport.dispatchEvent(
+      new MouseEvent("pointermove", { clientX: 0, clientY: 90 }),
+    );
+    frame();
+    // Dragging 10 pixels up moves the camera 10 down.
+    expect(originPixelY(renderer)).toBeCloseTo(start - 10, 3);
+    viewport.dispatchEvent(
+      new MouseEvent("pointermove", { clientX: 0, clientY: -500 }),
+    );
+    frame();
+    expect(originPixelY(renderer)).toBeCloseTo(start - 20, 3);
+  });
+
+  it("ignores a key that is not an arrow", async () => {
+    const { renderer, viewport, press } = await mountMovable(bounds);
+    const before = renderer.render.mock.calls.length;
+    const event = new KeyboardEvent("keydown", { key: "a", cancelable: true });
+    viewport.dispatchEvent(event);
+    press("a");
+    expect(event.defaultPrevented).toBe(false);
+    expect(renderer.render.mock.calls.length).toBe(before);
+  });
+
+  it("is a focus stop labelled with how to move the camera", async () => {
+    const { viewport } = await mountMovable(bounds);
+    expect(viewport.tabIndex).toBe(0);
+    expect(viewport.getAttribute("role")).toBe("group");
+    expect(viewport.getAttribute("aria-label")).toBe(
+      "Stage: drag it or use the arrow keys to move the camera",
+    );
+  });
+
+  it("goes one tick forward with step, and no more however long it waits", async () => {
+    const { control, node, frame, renderer } = await mountMovable(bounds);
+    expect(node.position.x).toBe(0);
+    renderer.render.mockClear();
+    control?.step();
+    frame(5000);
+    expect(node.position.x).toBeCloseTo(0.1, 4);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    control?.step();
+    frame(9000);
+    expect(node.position.x).toBeCloseTo(0.2, 4);
+  });
+
+  it("puts the animation and the camera back at their start with reset after steps and a key", async () => {
+    const { control, node, frame, press, renderer } =
+      await mountMovable(bounds);
+    const start = originPixelY(renderer);
+    control?.step();
+    control?.step();
+    frame();
+    press("ArrowDown");
+    control?.reset();
+    frame();
+    expect(node.position.x).toBe(0);
+    expect(originPixelY(renderer)).toBeCloseTo(start, 3);
   });
 });

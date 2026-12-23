@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A 3D stage's camera moves as a 2D stage's does: dragging, sideways and now up and down, or the arrow keys (8 stage units) when the stage has the focus, held inside the stage's camera bounds (boundleft, boundright, boundhigh, boundlow) in the game window. The 3D stage is a focus stop with a visible focus ring.
+- A 3D stage has a Step button beside Play or Pause and Reset: it plays the model's animations one tick (1/60 s), and is off while playing. On a 3D stage that also has 2D layers, Step moves both.
+
+### Changed
+
+- Uses stage v0.34.0.
+
 ## [0.15.0] - 2026-12-23
 
 ### Changed

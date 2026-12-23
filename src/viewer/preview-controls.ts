@@ -98,7 +98,7 @@ export function buildViewModeSelect(
 }
 
 /**
- * The controls of a model-only stage: play and reset the animations, and the
+ * The controls of a model-only stage: play, step and reset the animations, and the
  * same overview / game window choice as a 2D stage, the game window being what
  * the game's camera shows at the round start.
  */
@@ -112,10 +112,14 @@ export function buildModelControls(
 
   const playPauseLabel = (): string =>
     playing ? t("background.pause", "Pause") : t("background.play", "Play");
+  const stepLabel = (): string => t("background.step", "Step");
+  const step = button(stepLabel);
+  step.addEventListener("click", () => control?.step());
   const playPause = button(playPauseLabel);
   playPause.addEventListener("click", () => {
     playing = !playing;
     playPause.textContent = playPauseLabel();
+    step.toggleAttribute("disabled", playing);
     control?.setPlaying(playing);
   });
 
@@ -131,9 +135,10 @@ export function buildModelControls(
 
   localeRefreshers.push(() => {
     playPause.textContent = playPauseLabel();
+    step.textContent = stepLabel();
     reset.textContent = resetLabel();
   });
 
-  controls.append(playPause, reset, viewModeSelect);
+  controls.append(playPause, step, reset, viewModeSelect);
   return controls;
 }
