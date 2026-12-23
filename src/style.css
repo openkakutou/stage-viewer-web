@@ -1,55 +1,126 @@
 /*
- * App-level typography hierarchy for the root frame. Every value is a
- * `web-ui-kit` design token — nothing hardcoded — so this stays correct
- * across both themes with no maintenance here (see backlog item 001,
- * mirroring character-viewer-web's own equivalent style sheet).
+ * Page rules, shell, launch screen and the stage screens. Every value is a
+ * `web-ui-kit` design token; the one literal is the 640px media query, which
+ * `matchMedia` and CSS cannot take from a token.
  */
 
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--wuik-color-bg);
+  color: var(--wuik-color-text);
+  font-family: var(--wuik-font-family-base);
+  font-size: var(--wuik-font-size-base);
+  line-height: var(--wuik-line-height-base);
+}
+
+#app {
+  height: 100%;
+}
+
+wuik-app-shell {
+  height: 100%;
+}
+
 .app-title {
-  font-size: var(--wuik-font-size-lg);
+  font-size: var(--wuik-font-size-md);
   font-weight: var(--wuik-font-weight-bold);
+  line-height: var(--wuik-line-height-tight);
+  white-space: nowrap;
+}
+
+.app-version {
+  font-size: var(--wuik-font-size-sm);
+  color: var(--wuik-color-text-muted);
 }
 
 /*
- * `<wuik-spinner>`'s own shadow DOM sets `:host { display: inline-block }`
- * unconditionally (backlog item 015) — an author-origin rule that takes
- * priority over the UA stylesheet's `[hidden] { display: none }`, so
- * toggling the element's `hidden` property alone has no visible effect in
- * a real browser (confirmed via runtime verification; not caught by this
- * project's jsdom-based unit tests, which only assert the `.hidden`
- * property, not actual layout). Restored here rather than in `web-ui-kit`
- * itself, since this app only consumes it as a published dependency.
+ * `<wuik-spinner>`'s shadow DOM sets `:host { display: inline-block }`, which
+ * wins over the UA's `[hidden] { display: none }`.
  */
 wuik-spinner[hidden] {
   display: none !important;
 }
 
-/*
- * Stage file input (backlog item 002). Mirrors `lifebar-viewer-web`'s own
- * folder-input styling — same dropzone/status/reset shape, only the
- * class prefix differs.
- */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Launch screen */
+
+.launch-screen {
+  position: relative;
+  display: flex;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--wuik-space-4);
+  box-sizing: border-box;
+}
+
+.launch-screen__locale {
+  position: absolute;
+  top: var(--wuik-space-3);
+  right: var(--wuik-space-4);
+}
+
+.launch-screen__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-5);
+  width: 100%;
+  max-width: 36rem;
+  margin: auto;
+  padding-top: var(--wuik-space-6);
+}
+
+.launch-screen__title {
+  margin: 0;
+  font-size: var(--wuik-font-size-xl);
+  font-weight: var(--wuik-font-weight-bold);
+  line-height: var(--wuik-line-height-tight);
+}
+
+.launch-screen__intro {
+  margin: var(--wuik-space-2) 0 0;
+  font-size: var(--wuik-font-size-md);
+  color: var(--wuik-color-text-muted);
+}
+
+.launch-screen__features {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--wuik-color-text-muted);
+}
+
+.launch-screen__feature strong {
+  color: var(--wuik-color-text);
+  font-weight: var(--wuik-font-weight-medium);
+}
+
+/* Folder input */
 
 .stage-file-input {
   display: flex;
   flex-direction: column;
-  gap: var(--wuik-space-4);
-  padding: var(--wuik-space-4);
-}
-
-.stage-file-input__dropzone {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--wuik-space-2);
-  padding: var(--wuik-space-4);
-  border: 2px dashed var(--wuik-color-border);
-  border-radius: var(--wuik-space-2);
-}
-
-.stage-file-input__dropzone--dragging {
-  border-color: var(--wuik-color-primary);
-  background-color: var(--wuik-color-surface);
+  gap: var(--wuik-space-3);
 }
 
 .stage-file-input__dropzone--loading {
@@ -57,20 +128,30 @@ wuik-spinner[hidden] {
 }
 
 .stage-file-input__label {
+  display: block;
+  color: var(--wuik-color-text);
   font-weight: var(--wuik-font-weight-medium);
 }
 
 .stage-file-input__hint {
-  margin: 0;
+  display: block;
+  margin-top: var(--wuik-space-1);
   font-size: var(--wuik-font-size-sm);
-  color: var(--wuik-color-text-muted);
 }
 
 .stage-file-input__selection {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--wuik-space-2);
+  gap: var(--wuik-space-3);
+  padding: var(--wuik-space-4);
+  background: var(--wuik-color-surface);
+  border: var(--wuik-border-width) solid var(--wuik-color-border);
+  border-radius: var(--wuik-radius-card);
+}
+
+.stage-file-input__selection[hidden] {
+  display: none;
 }
 
 .stage-file-input__status {
@@ -83,21 +164,171 @@ wuik-spinner[hidden] {
 }
 
 .stage-file-input__status--error {
-  padding-left: var(--wuik-space-2);
+  padding: var(--wuik-space-2) var(--wuik-space-3);
   color: var(--wuik-color-text);
-  border-left: 3px solid var(--wuik-color-error);
+  background: var(--wuik-color-surface);
+  border-left: var(--wuik-border-width-strong) solid var(--wuik-color-error);
+  border-radius: var(--wuik-radius-control);
 }
 
 .stage-file-input__reset {
   align-self: flex-start;
 }
 
-/*
- * Characteristics panel (backlog item 003). Mirrors
- * `character-viewer-web`'s own `.characteristics-panel*` block shape
- * (panel/name/stat), with a `dl`-per-group layout for the two distinct
- * bounds concepts instead of a single flat stat row.
- */
+.workspace-shell__open-dialog .stage-file-input {
+  width: min(36rem, 100%);
+}
+
+/* Workspace shell */
+
+.workspace-shell__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wuik-space-2) var(--wuik-space-3);
+  width: 100%;
+  min-width: 0;
+}
+
+.workspace-shell__brand {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wuik-space-2);
+}
+
+.workspace-shell__stage-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  padding-left: var(--wuik-space-3);
+  border-left: var(--wuik-border-width) solid var(--wuik-color-border);
+  overflow: hidden;
+  font-size: var(--wuik-font-size-md);
+  font-weight: var(--wuik-font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-shell__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wuik-space-2);
+  margin-left: auto;
+}
+
+.workspace-shell__actions wuik-button {
+  white-space: nowrap;
+}
+
+.workspace-shell__nav {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-shell__section:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-3);
+  height: 100%;
+  min-height: 0;
+  padding: var(--wuik-space-4) var(--wuik-space-5);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.workspace-shell__section-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Preview: the stage takes every pixel the header and controls leave. */
+.workspace-shell__section-content--preview {
+  overflow: hidden;
+}
+
+.background-preview {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--wuik-space-3);
+  min-height: 0;
+}
+
+.background-preview__area {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  container-type: size;
+}
+
+.background-preview__controls {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--wuik-space-2) var(--wuik-space-3);
+}
+
+.background-preview__view-mode {
+  min-width: 10rem;
+}
+
+.background-preview__empty {
+  margin: var(--wuik-space-4);
+  color: var(--wuik-color-text-muted);
+}
+
+/* Layers */
+
+.background-preview__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-2);
+}
+
+.background-preview__status {
+  display: flex;
+  align-items: center;
+  gap: var(--wuik-space-2);
+  min-height: 1.2em;
+  font-size: var(--wuik-font-size-sm);
+  color: var(--wuik-color-text-muted);
+}
+
+.background-preview__rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-1);
+  max-width: 60rem;
+}
+
+.background-preview__item {
+  display: flex;
+  align-items: center;
+  gap: var(--wuik-space-2);
+}
+
+.background-preview__row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.background-preview__row--off {
+  opacity: 0.5;
+}
+
+.background-preview__item wuik-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Details and Files */
 
 .characteristics-panel {
   display: flex;
@@ -138,7 +369,6 @@ wuik-spinner[hidden] {
 }
 
 .characteristics-panel__stat dt {
-  margin: 0;
   font-size: var(--wuik-font-size-sm);
   color: var(--wuik-color-text-muted);
 }
@@ -155,98 +385,80 @@ wuik-spinner[hidden] {
   color: var(--wuik-color-text-muted);
 }
 
-/*
- * BG element browser + background preview (backlog item 004). Two-panel
- * shape mirrors `character-viewer-web`'s own `sprite-browser` list+preview
- * pairing (flex row, `gap: var(--wuik-space-4)`), widened for this
- * screen's denser multi-property rows. The composed scene, not the list,
- * is the primary subject here, so the viewport gets the remaining space
- * (`flex: 1`) and keeps the stage's own aspect ratio (set inline, see
- * background-preview.ts) rather than a fixed height.
- */
-
-.background-preview {
+.files-panel__list {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--wuik-space-4);
+  flex-direction: column;
+  gap: var(--wuik-space-3);
+  margin: 0;
   padding: var(--wuik-space-4);
 }
 
-.background-preview__empty {
-  margin: var(--wuik-space-4);
-  color: var(--wuik-color-text-muted);
-}
-
-.background-preview__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wuik-space-2);
-}
-
-.background-preview__status {
-  display: flex;
-  align-items: center;
-  gap: var(--wuik-space-2);
-  min-height: 1.2em;
-  font-size: var(--wuik-font-size-sm);
-  color: var(--wuik-color-text-muted);
-}
-
-.background-preview__rows {
+.files-panel__row {
   display: flex;
   flex-direction: column;
   gap: var(--wuik-space-1);
-  min-width: 16em;
-  max-width: 22em;
-  max-height: 24em;
-  overflow-y: auto;
 }
 
-.background-preview__row {
-  padding: var(--wuik-space-2);
+.files-panel__row dt {
   font-size: var(--wuik-font-size-sm);
-  text-align: left;
-  color: var(--wuik-color-text);
-  background: none;
-  border: 1px solid var(--wuik-color-border);
-  border-radius: var(--wuik-space-1);
-  cursor: pointer;
+  color: var(--wuik-color-text-muted);
 }
 
-.background-preview__row[aria-current="true"] {
-  border-color: var(--wuik-color-primary);
+.files-panel__row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .workspace-shell__nav {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .app-version {
+    display: none;
+  }
+
+  .workspace-shell__section:not([hidden]) {
+    padding: var(--wuik-space-3);
+  }
 }
 
 /*
- * Backlog item 006: the box every layer of the composed preview shares —
- * the 2D BG-element canvas (.background-preview__viewport), and, only for
- * a 3D model-based stage, the 3D model layer behind it plus the mode
- * badge on top. A 2D-only stage still gets this box (just one child, the
- * viewport, filling it) so both cases share one sizing/border treatment.
+ * The box the stage is drawn in (the 2D canvas, and for a 3D stage the model
+ * layer behind it plus the mode badge on top): the largest box of the stage's
+ * shape (`--stack-ratio`, set from the script) that fits its area.
  */
 .background-preview__stack {
   position: relative;
-  flex: 1 1 20em;
-  width: 100%;
-  min-width: 16em;
+  width: min(100cqw, calc(100cqh * var(--stack-ratio, 1.3333)));
   background-color: var(--wuik-color-surface);
-  border: 1px solid var(--wuik-color-border);
-  border-radius: var(--wuik-space-2);
+  border: var(--wuik-border-width) solid var(--wuik-color-border);
+  border-radius: var(--wuik-radius-card);
   overflow: hidden;
+  box-sizing: border-box;
 }
 
-.background-preview__viewport {
+.background-preview__canvas {
   display: block;
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
-.background-preview__canvas {
-  width: 100%;
-  height: 100%;
-  image-rendering: pixelated;
+.background-preview__stack--movable .background-preview__canvas {
+  cursor: grab;
+}
+
+.background-preview__stack--movable .background-preview__canvas:active {
+  cursor: grabbing;
+}
+
+.background-preview__stack:focus-visible {
+  outline: var(--wuik-focus-ring-width) solid var(--wuik-color-focus);
+  outline-offset: 2px;
 }
 
 .background-preview__model-layer {

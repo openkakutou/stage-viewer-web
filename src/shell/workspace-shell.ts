@@ -1,0 +1,259 @@
+// The persistent workspace shell: a toolbar (the stage, "Open another
+// stage…", the language) and a vertical section list (horizontal under
+// 640px) with exactly one section visible at a time, no page-level scroll,
+// and each section's own state kept across switches. Hidden sections stay
+// mounted. See .ux/screens/workspace-shell.md and
+// .ux/decisions/001-stage-viewer-structure.md.
+//
+// "Open another stage…" opens a `<wuik-dialog>` hosting the same folder input
+// the launch screen uses, rendered fresh each time it opens; only a
+// successful load replaces anything. `<wuik-tabs>` has no API to relabel or
+// reselect a tab, so a load re-renders each section into its existing
+// container and never recreates the tabs.
+import type {
+  TabChangeDetail,
+  WuikLocaleSwitcherElement,
+} from "@openkakutou/web-ui-kit";
+import { getI18n, onLocaleChange, t } from "../i18n/i18n.ts";
+import {
+  type StageLoaded,
+  renderStageFileInput,
+} from "../input/stage-file-input-view.ts";
+import {
+  type BackgroundPreviewOptions,
+  renderBackgroundPreview,
+} from "../viewer/background-preview.ts";
+import { renderCharacteristicsPanel } from "../viewer/characteristics-panel.ts";
+import { renderFilesPanel } from "../viewer/files-panel.ts";
+import { APP_TITLE, SECTIONS, type SectionInfo } from "./sections.ts";
+
+// The kit's own `<wuik-app-shell>` restacks at this width; the section list
+// turns into a horizontal strip at the same point (a media query for
+// `matchMedia`, so it cannot be a design token).
+const NARROW_VIEWPORT_QUERY = "(max-width: 640px)";
+
+export interface WorkspaceShellOptions {
+  /** Forwarded to the folder input's WASM bridge calls; injectable for testing. */
+  bridgeOptions?: BackgroundPreviewOptions["bridgeOptions"];
+  /** Forwarded to the preview; injectable for testing. */
+  previewOptions?: BackgroundPreviewOptions;
+}
+
+interface Section {
+  info: SectionInfo;
+  /** The `<wuik-tab-panel>` itself, what `<wuik-tabs>` toggles `hidden` on. */
+  panel: HTMLElement;
+  header: HTMLElement;
+  /** The plain container the section's own render function owns. */
+  container: HTMLElement;
+}
+
+function createSection(tabs: HTMLElement, info: SectionInfo): Section {
+  const panel = document.createElement("wuik-tab-panel");
+  panel.setAttribute("label", t(info.labelKey, info.labelDefault));
+  panel.className = "workspace-shell__section";
+
+  const header = document.createElement("wuik-section-header");
+  header.className = "workspace-shell__section-header";
+  header.setAttribute("heading", t(info.labelKey, info.labelDefault));
+  header.setAttribute("description", t(info.helpKey, info.helpDefault));
+
+  const container = document.createElement("div");
+  container.className = `workspace-shell__section-content workspace-shell__section-content--${info.id}`;
+  panel.append(header, container);
+
+  tabs.appendChild(panel);
+  return { info, panel, header, container };
+}
+
+/** Rewrites each section's heading, help and rendered tab button text in place (the kit has no relabel API). */
+function retranslateSections(tabs: HTMLElement, sections: Section[]): void {
+  const tabButtons =
+    tabs.shadowRoot?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  sections.forEach((section, index) => {
+    const label = t(section.info.labelKey, section.info.labelDefault);
+    section.panel.setAttribute("label", label);
+    section.header.setAttribute("heading", label);
+    section.header.setAttribute(
+      "description",
+      t(section.info.helpKey, section.info.helpDefault),
+    );
+    const button = tabButtons?.[index];
+    if (button) button.textContent = label;
+  });
+}
+
+function focusSectionHeading(panel: HTMLElement): void {
+  const header = panel.querySelector<
+    HTMLElement & { focusHeading?: () => void }
+  >("wuik-section-header");
+  header?.focusHeading?.();
+}
+
+/**
+ * Keeps `tabs` vertical on a wide viewport and horizontal on a narrow one,
+ * following the viewport live. `window.matchMedia` is absent in some test
+ * environments: the list then simply stays vertical.
+ */
+function followNarrowViewport(tabs: HTMLElement): () => void {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const query = window.matchMedia(NARROW_VIEWPORT_QUERY);
+  const apply = (narrow: boolean): void => {
+    tabs.setAttribute("orientation", narrow ? "horizontal" : "vertical");
+  };
+  const onChange = (event: { matches: boolean }): void => apply(event.matches);
+  apply(query.matches);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function stageDisplayName(loaded: StageLoaded): string {
+  const name = loaded.stage.name.trim();
+  if (name !== "") return name;
+  return loaded.fileName;
+}
+
+// Torn down at the top of every call, before a fresh one is made, so a
+// subscription from a previous call never fires against content no longer on
+// the page.
+let currentUnsubscribeLocaleChange: (() => void) | undefined;
+let currentStopFollowingViewport: (() => void) | undefined;
+
+/** Renders the workspace shell into `root`, replacing its previous content. */
+export function renderWorkspaceShell(
+  root: HTMLElement,
+  version: string,
+  loaded: StageLoaded,
+  options: WorkspaceShellOptions = {},
+): void {
+  currentUnsubscribeLocaleChange?.();
+  currentUnsubscribeLocaleChange = undefined;
+  currentStopFollowingViewport?.();
+  currentStopFollowingViewport = undefined;
+  root.replaceChildren();
+
+  const shell = document.createElement("wuik-app-shell");
+
+  const toolbar = document.createElement("wuik-toolbar");
+  toolbar.slot = "toolbar";
+  toolbar.setAttribute("role", "banner");
+  const toolbarRow = document.createElement("div");
+  toolbarRow.className = "workspace-shell__toolbar";
+
+  const title = document.createElement("span");
+  title.className = "app-title";
+  title.textContent = APP_TITLE;
+  const versionLabel = document.createElement("span");
+  versionLabel.className = "app-version";
+  versionLabel.textContent = `v${version}`;
+  const brand = document.createElement("div");
+  brand.className = "workspace-shell__brand";
+  brand.append(title, versionLabel);
+
+  const stageName = document.createElement("span");
+  stageName.className = "workspace-shell__stage-name";
+
+  function showStageName(next: StageLoaded): void {
+    const name = stageDisplayName(next);
+    stageName.textContent = name;
+    stageName.title = name;
+  }
+  showStageName(loaded);
+
+  const actions = document.createElement("div");
+  actions.className = "workspace-shell__actions";
+
+  const openButton = document.createElement("wuik-button");
+  openButton.setAttribute("variant", "secondary");
+  openButton.dataset.action = "open-stage";
+  openButton.textContent = t("shell.openStage", "Open another stage…");
+
+  const openDialog = document.createElement("wuik-dialog");
+  openDialog.className = "workspace-shell__open-dialog";
+  const openHeading = document.createElement("span");
+  openHeading.slot = "heading";
+  openHeading.textContent = t("shell.openDialog.heading", "Open another stage");
+  const openInputContainer = document.createElement("div");
+  openDialog.append(openHeading, openInputContainer);
+
+  const localeSwitcher = document.createElement(
+    "wuik-locale-switcher",
+  ) as unknown as WuikLocaleSwitcherElement;
+  localeSwitcher.className = "locale-switcher";
+  localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
+  localeSwitcher.i18n = getI18n();
+
+  actions.append(openButton, openDialog, localeSwitcher);
+  toolbarRow.append(brand, stageName, actions);
+  toolbar.appendChild(toolbarRow);
+  shell.appendChild(toolbar);
+
+  const tabs = document.createElement("wuik-tabs");
+  tabs.setAttribute("orientation", "vertical");
+  tabs.className = "workspace-shell__nav";
+  currentStopFollowingViewport = followNarrowViewport(tabs);
+
+  // `<wuik-tabs>` selects index 0 first, with no API to change it: Preview
+  // is created first so the shell opens on it.
+  const sections = SECTIONS.map((info) => createSection(tabs, info));
+  const [preview, layers, details, files] = sections;
+
+  shell.appendChild(tabs);
+  root.appendChild(shell);
+
+  let currentLoaded = loaded;
+
+  /** (Re)renders every section into its existing container for `next`. */
+  function loadIntoSections(next: StageLoaded): void {
+    currentLoaded = next;
+    showStageName(next);
+    renderBackgroundPreview(preview.container, next.stage, next.sffBytes, {
+      bridgeOptions: options.bridgeOptions,
+      modelAssets: next.modelAssets,
+      ...options.previewOptions,
+      layersRoot: layers.container,
+    });
+    renderCharacteristicsPanel(details.container, next.stage);
+    renderFilesPanel(files.container, next);
+  }
+  loadIntoSections(loaded);
+
+  // The folder input is rendered fresh every time the dialog opens, so a
+  // cancelled or failed previous attempt never leaks into the next one. A
+  // load that finishes after the dialog was dismissed must not swap the
+  // workspace under the user.
+  openButton.addEventListener("click", () => {
+    if (openDialog.hasAttribute("open")) return;
+    renderStageFileInput(openInputContainer, {
+      onLoaded: (next) => {
+        if (!openDialog.hasAttribute("open")) return;
+        openDialog.toggleAttribute("open", false);
+        loadIntoSections(next);
+      },
+      bridgeOptions: options.bridgeOptions,
+    });
+    openDialog.toggleAttribute("open", true);
+  });
+
+  // An arrow key (or Home/End) moves between sections without leaving the
+  // section list, so it can be pressed again; activating an entry (click,
+  // Enter, Space) moves focus to the section's heading, even for the entry
+  // already selected (`trigger`, kit 0.24).
+  tabs.addEventListener("wuik-tab-change", (event) => {
+    const detail = (event as CustomEvent<TabChangeDetail>).detail;
+    if (detail.trigger === "activation") focusSectionHeading(detail.panel);
+  });
+  focusSectionHeading(preview.panel);
+
+  currentUnsubscribeLocaleChange = onLocaleChange(() => {
+    localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
+    retranslateSections(tabs, sections);
+    openButton.textContent = t("shell.openStage", "Open another stage…");
+    openHeading.textContent = t(
+      "shell.openDialog.heading",
+      "Open another stage",
+    );
+    renderCharacteristicsPanel(details.container, currentLoaded.stage);
+    renderFilesPanel(files.container, currentLoaded);
+  });
+}

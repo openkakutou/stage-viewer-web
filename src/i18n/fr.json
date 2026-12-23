@@ -7,21 +7,20 @@
     "dropHint": "…ou glissez-déposez un dossier de stage ici",
     "resetButton": "Choisir un autre dossier",
     "selectionPrompt": "Quel fichier est le stage ?",
-    "candidateGroupLabel": "Fichiers de stage candidats",
     "confirmSelection": "Charger le fichier sélectionné",
     "reading": "Lecture…",
     "readingFile": "Lecture de {{fileName}}…",
     "needsSelection": "{{count}} fichiers de stage possibles trouvés — choisissez lequel charger.",
     "success": "{{fileName}} chargé. Feuille de sprites : {{sffFileName}}.",
-    "errorNoFilesDrop": "Impossible de lire le dossier déposé — votre navigateur ne prend peut-être pas en charge le glisser-déposer de dossiers ici. Essayez plutôt le bouton du sélecteur de dossier.",
-    "errorNoFilesPicker": "Ce dossier est vide — choisissez un dossier contenant le fichier .def du stage.",
     "errorNoCandidate": "Aucun fichier .def trouvé dans ce dossier — un fichier comme stage.def est attendu.",
     "errorReadFile": "Impossible de lire {{fileName}} : {{message}}",
     "errorParseFile": "Impossible d'analyser {{fileName}} : {{message}}",
     "errorSpriteNotReferenced": "{{fileName}} ne référence aucune feuille de sprites.",
     "errorSpriteNotFound": "{{fileName}} référence « {{referencedName}} », mais ce fichier est introuvable dans le dossier.",
     "errorSpriteAmbiguous": "{{fileName}} référence « {{referencedName}} », mais {{count}} fichiers du dossier partagent ce nom — impossible de déterminer lequel utiliser.",
-    "errorSpriteReadFile": "Impossible de lire {{sffFileName}} : {{message}}"
+    "errorSpriteReadFile": "Impossible de lire {{sffFileName}} : {{message}}",
+    "errorNoFiles": "Ce dossier est vide — choisissez un dossier contenant le fichier .def du stage.",
+    "errorShort": "Ce dossier n'a pas pu être chargé."
   },
   "characteristics": {
     "unknown": "Inconnu",
@@ -51,7 +50,12 @@
     "statusInvalidSprite": "référence de sprite invalide",
     "viewModeLabel": "Affichage",
     "viewModeOverview": "Vue d'ensemble",
-    "viewModeGameWindow": "Fenêtre de jeu"
+    "viewModeGameWindow": "Fenêtre de jeu",
+    "step": "Pas",
+    "hide": "Masquer",
+    "show": "Afficher",
+    "showAlone": "Montrer seul",
+    "stageLabel": "Stage : faites-le glisser ou utilisez les flèches pour déplacer la caméra"
   },
   "model": {
     "loadingPreview": "Chargement de l'aperçu 3D…",
@@ -64,5 +68,42 @@
     "environmentReadError": "Le fichier d'éclairage « {{fileName}} » n'a pas pu être lu : {{message}}",
     "webglUnavailable": "Ce navigateur ou cet environnement n'a pas pu créer de rendu WebGL pour l'aperçu 3D.",
     "modelLoadError": "Le modèle 3D n'a pas pu être chargé : {{message}}"
+  },
+  "shell": {
+    "section": {
+      "preview": "Aperçu",
+      "layers": "Calques",
+      "details": "Détails",
+      "files": "Fichiers"
+    },
+    "help": {
+      "preview": "Le stage comme un match le montre. Faites-le glisser ou utilisez les flèches pour déplacer la caméra et voir le parallaxe.",
+      "layers": "Chaque calque du décor, de l'arrière vers l'avant. Sélectionnez-en un pour le cerner sur le stage.",
+      "details": "Nom, auteur, limites de la caméra et limites du stage.",
+      "files": "Les fichiers du dossier d'où ce stage a été lu."
+    },
+    "openStage": "Ouvrir un autre stage…",
+    "openDialog": {
+      "heading": "Ouvrir un autre stage"
+    }
+  },
+  "launchScreen": {
+    "intro": "Voyez un stage MUGEN ou Ikemen GO comme un match le montre, déplacez sa caméra, jouez ses animations et inspectez ses calques.",
+    "features": {
+      "preview": "le stage comme un match le montre, avec sa caméra, ses animations et ses contrôleurs.",
+      "layers": "chaque calque du décor, à cerner, masquer ou montrer seul.",
+      "details": "nom, auteur, limites de la caméra et limites du stage.",
+      "files": "le fichier du stage, la feuille de sprites et le modèle 3D lus."
+    }
+  },
+  "files": {
+    "stageFile": "Fichier du stage",
+    "spriteSheet": "Feuille de sprites",
+    "model": "Modèle 3D",
+    "modelNone": "Aucun : un stage 2D",
+    "modelLit": "{{model}}, éclairé par {{environment}}",
+    "notFound": "{{name}} est introuvable dans le dossier",
+    "ambiguous": "{{name}} correspond à plusieurs fichiers",
+    "readError": "Impossible de lire {{name}}"
   }
 }

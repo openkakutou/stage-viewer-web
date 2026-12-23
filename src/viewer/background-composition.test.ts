@@ -16,6 +16,7 @@ import {
   resolveLocalCoordSize,
   scalePlacement,
   spriteRequestKey,
+  stepPlayback,
 } from "./background-composition.ts";
 
 function element(overrides: Partial<BGElement> = {}): BGElement {
@@ -46,7 +47,7 @@ function animation(overrides: Partial<BGAnimation> = {}): BGAnimation {
 }
 
 describe("advancePlayback", () => {
-  it("advances cameraX and elapsedTicksExact in proportion to real elapsed time, at the fixed tick rate", () => {
+  it("advances elapsedTicksExact in proportion to real elapsed time, at the fixed tick rate", () => {
     const halfSecondMs = MAX_DELTA_MS / 2;
 
     const next = advancePlayback(INITIAL_PLAYBACK_STATE, halfSecondMs);
@@ -72,7 +73,6 @@ describe("advancePlayback", () => {
       oneBigStep.elapsedTicksExact,
       5,
     );
-    expect(manySmallSteps.cameraX).toBeCloseTo(oneBigStep.cameraX, 5);
   });
 
   it("clamps an unusually large delta (e.g. a backgrounded tab resuming) to MAX_DELTA_MS instead of jumping ahead", () => {
@@ -93,7 +93,22 @@ describe("advancePlayback", () => {
     expect(next.elapsedTicksExact).toBe(
       INITIAL_PLAYBACK_STATE.elapsedTicksExact,
     );
-    expect(next.cameraX).toBe(INITIAL_PLAYBACK_STATE.cameraX);
+  });
+});
+
+describe("playback and the camera", () => {
+  it("holds nothing but the tick: playing a stage never moves its camera", () => {
+    const next = advancePlayback(INITIAL_PLAYBACK_STATE, MAX_DELTA_MS);
+
+    expect(Object.keys(next)).toEqual(["elapsedTicksExact"]);
+  });
+});
+
+describe("stepPlayback", () => {
+  it("moves to the start of the next whole tick, so a step always shows a new image", () => {
+    expect(stepPlayback({ elapsedTicksExact: 2.7 }).elapsedTicksExact).toBe(3);
+    expect(stepPlayback({ elapsedTicksExact: 5 }).elapsedTicksExact).toBe(6);
+    expect(stepPlayback(INITIAL_PLAYBACK_STATE).elapsedTicksExact).toBe(1);
   });
 });
 

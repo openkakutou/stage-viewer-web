@@ -184,7 +184,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
     const drawn = await drawStage(
       opened.handle,
       0,
-      gameWindowCamera(stage.bgDef, 0),
+      gameWindowCamera(stage, 0),
       GAME_VIEW,
       stageBridgeOptions,
     );

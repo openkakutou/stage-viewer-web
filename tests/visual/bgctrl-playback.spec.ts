@@ -69,7 +69,9 @@ test("a BGCtrl hides one layer at 1 s and moves another at 0.5 s, and Reset rest
   page,
 }) => {
   await page.goto("/");
-  await page.locator("#stage-folder-picker").setInputFiles(FIXTURE);
+  await page
+    .locator("wuik-file-drop-zone input[type=file]")
+    .setInputFiles(FIXTURE);
   await expect(page.locator(".background-preview__canvas")).toBeVisible();
 
   // Game window: a fixed 320x240 canvas, so canvas x is stage x + 160.

@@ -22,7 +22,7 @@ async function loadStageFixture(
 ): Promise<void> {
   await page.goto("/");
   await page
-    .locator("#stage-folder-picker")
+    .locator("wuik-file-drop-zone input[type=file]")
     .setInputFiles(path.join(FIXTURES_DIR, folderName));
 }
 

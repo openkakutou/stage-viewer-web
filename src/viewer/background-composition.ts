@@ -63,19 +63,14 @@ export const TICK_RATE_HZ = 60;
  */
 export const MAX_DELTA_MS = 100;
 
-/** How fast the simulated camera pans (canvas pixels per tick) while playing. */
-export const CAMERA_PAN_SPEED_PX_PER_TICK = 2;
-
 /** The animated background preview's playback clock: real-time-based, not tied to how many frames were actually rendered. */
 export interface PlaybackState {
   /** Total elapsed ticks since playback started, as a real number — floored to an integer only when sent to `resolveAnimationFrames`. */
   elapsedTicksExact: number;
-  cameraX: number;
 }
 
 export const INITIAL_PLAYBACK_STATE: PlaybackState = {
   elapsedTicksExact: 0,
-  cameraX: 0,
 };
 
 /**
@@ -90,10 +85,12 @@ export function advancePlayback(
 ): PlaybackState {
   const clampedDeltaMs = Math.min(Math.max(deltaMs, 0), MAX_DELTA_MS);
   const deltaTicks = (clampedDeltaMs / 1000) * TICK_RATE_HZ;
-  return {
-    elapsedTicksExact: state.elapsedTicksExact + deltaTicks,
-    cameraX: state.cameraX + deltaTicks * CAMERA_PAN_SPEED_PX_PER_TICK,
-  };
+  return { elapsedTicksExact: state.elapsedTicksExact + deltaTicks };
+}
+
+/** Moves to the start of the next whole tick (a step, while paused). */
+export function stepPlayback(state: PlaybackState): PlaybackState {
+  return { elapsedTicksExact: Math.floor(state.elapsedTicksExact) + 1 };
 }
 
 /** A stable key for a `(group, image)` sprite reference pair. */

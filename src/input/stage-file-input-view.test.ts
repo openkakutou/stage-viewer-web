@@ -26,59 +26,55 @@ const sampleDefText = readFileSync(
   "utf-8",
 );
 
-function makeFile(name: string, contents = "x"): File {
-  return new File([contents], name);
+/** A file and its path relative to the folder's parent, as `<wuik-file-drop-zone directory>` reports them. */
+function entry(name: string, relativePath: string, contents = "x") {
+  return { file: new File([contents], name), relativePath };
 }
 
-function withRelativePath(file: File, relativePath: string): File {
-  Object.defineProperty(file, "webkitRelativePath", { value: relativePath });
-  return file;
-}
-
-function fakeFileEntry(fullPath: string, file: File) {
-  return {
-    isFile: true,
-    isDirectory: false,
-    fullPath,
-    file: (success: (file: File) => void) => success(file),
-  };
-}
-
-/** jsdom's DragEvent does not implement DataTransfer, so it is stubbed directly. */
-function dispatchDrop(target: Element, entries: unknown[]): void {
-  const event = new Event("drop", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "dataTransfer", {
-    value: {
-      items: entries.map((entry) => ({ webkitGetAsEntry: () => entry })),
-    },
-  });
-  target.dispatchEvent(event);
-}
-
-function picker(root: HTMLElement): HTMLInputElement {
-  return root.querySelector('input[type="file"]') as HTMLInputElement;
-}
+type Entry = ReturnType<typeof entry>;
 
 function status(root: HTMLElement): HTMLElement {
   return root.querySelector('[role="status"]') as HTMLElement;
 }
 
 function dropZone(root: HTMLElement): HTMLElement {
-  return root.querySelector(".stage-file-input__dropzone") as HTMLElement;
+  return root.querySelector("wuik-file-drop-zone") as HTMLElement;
 }
 
-async function selectViaPicker(
+function dispatchSelected(root: HTMLElement, entries: Entry[]): void {
+  dropZone(root).dispatchEvent(
+    new CustomEvent("wuik-files-selected", {
+      detail: {
+        files: entries.map((e) => e.file),
+        paths: entries.map((e) => e.relativePath),
+      },
+      bubbles: true,
+    }),
+  );
+}
+
+async function selectFolder(
   root: HTMLElement,
-  files: File[],
+  entries: Entry[],
 ): Promise<void> {
-  const input = picker(root);
-  Object.defineProperty(input, "files", { value: files, configurable: true });
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  await vi.waitFor(() => {
-    if (status(root).textContent?.includes("Reading")) {
-      throw new Error("still loading");
-    }
-  });
+  dispatchSelected(root, entries);
+  await vi.waitFor(
+    () => {
+      if (status(root).textContent?.includes("Reading")) {
+        throw new Error("still loading");
+      }
+    },
+    { timeout: 5000 },
+  );
+}
+
+const stageEntry = () => entry("stage.def", "pack/stage.def", sampleDefText);
+const sheetEntry = () => entry("stage0.sff", "pack/stage0.sff", "sff-bytes");
+
+function render(onLoaded = vi.fn()): HTMLElement {
+  const root = document.createElement("div");
+  renderStageFileInput(root, { onLoaded, bridgeOptions: testBridgeOptions });
+  return root;
 }
 
 describe("renderStageFileInput", () => {
@@ -90,67 +86,39 @@ describe("renderStageFileInput", () => {
     document.body.innerHTML = "";
   });
 
-  it("shows a folder-specific prompt in the idle state, not a generic file prompt", () => {
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded: vi.fn(),
-      bridgeOptions: testBridgeOptions,
-    });
+  it("offers the kit's folder drop zone in the idle state, with a folder-specific prompt", () => {
+    const root = render();
 
-    expect(root.textContent?.toLowerCase()).toContain("folder");
-    expect(picker(root).getAttribute("webkitdirectory")).not.toBeNull();
-    expect(status(root).querySelector("wuik-spinner")).not.toBeNull();
-    expect(
-      (status(root).querySelector("wuik-spinner") as HTMLElement).hidden,
-    ).toBe(true);
+    expect(dropZone(root).hasAttribute("directory")).toBe(true);
+    expect(dropZone(root).textContent?.toLowerCase()).toContain("folder");
+    expect(root.querySelector('input[type="file"]')).toBeNull();
+    expect(dropZone(root).hasAttribute("error")).toBe(false);
   });
 
   it("shows a spinner while the folder's stage is loading, hides it once resolved", async () => {
     const onLoaded = vi.fn();
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded,
-      bridgeOptions: testBridgeOptions,
-    });
+    const root = render(onLoaded);
 
-    const input = picker(root);
-    Object.defineProperty(input, "files", {
-      value: [
-        withRelativePath(
-          makeFile("stage.def", sampleDefText),
-          "pack/stage.def",
-        ),
-        withRelativePath(
-          makeFile("stage0.sff", "sff-bytes"),
-          "pack/stage0.sff",
-        ),
-      ],
-      configurable: true,
-    });
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    dispatchSelected(root, [stageEntry(), sheetEntry()]);
 
     const spinner = status(root).querySelector("wuik-spinner") as HTMLElement;
-    expect(spinner).not.toBeNull();
     expect(spinner.hidden).toBe(false);
-
-    await vi.waitFor(() => {
-      expect(onLoaded).toHaveBeenCalledTimes(1);
-    });
+    expect(dropZone(root).hasAttribute("disabled")).toBe(true);
+    await vi.waitFor(
+      () => {
+        expect(onLoaded).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 5000 },
+    );
     expect(spinner.hidden).toBe(true);
+    expect(dropZone(root).hasAttribute("disabled")).toBe(false);
   });
 
   it("auto-loads and reports success when exactly one candidate is picked, with its sprite sheet resolved", async () => {
     const onLoaded = vi.fn();
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded,
-      bridgeOptions: testBridgeOptions,
-    });
+    const root = render(onLoaded);
 
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("stage.def", sampleDefText), "pack/stage.def"),
-      withRelativePath(makeFile("stage0.sff", "sff-bytes"), "pack/stage0.sff"),
-    ]);
+    await selectFolder(root, [stageEntry(), sheetEntry()]);
 
     expect(onLoaded).toHaveBeenCalledTimes(1);
     const [result] = onLoaded.mock.calls[0];
@@ -158,157 +126,118 @@ describe("renderStageFileInput", () => {
     expect(result.sffFileName).toBe("stage0.sff");
     expect(status(root).textContent).toContain("stage.def");
     expect(status(root).textContent).toContain("stage0.sff");
-    expect(
-      status(root).classList.contains("stage-file-input__status--error"),
-    ).toBe(false);
+    expect(dropZone(root).hasAttribute("error")).toBe(false);
   });
 
-  it("prompts the user when several .def candidates are found, then loads the chosen one", async () => {
+  it("asks which .def is the stage when several are found, then loads the chosen one", async () => {
     const onLoaded = vi.fn();
-    const root = document.createElement("div");
-    renderStageFileInput(root, { onLoaded, bridgeOptions: testBridgeOptions });
+    const root = render(onLoaded);
 
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("stage.def", sampleDefText), "pack/stage.def"),
-      withRelativePath(makeFile("alt.def", sampleDefText), "pack/alt.def"),
-      withRelativePath(makeFile("stage0.sff", "sff-bytes"), "pack/stage0.sff"),
+    await selectFolder(root, [
+      stageEntry(),
+      entry("alt.def", "pack/alt.def", sampleDefText),
+      sheetEntry(),
     ]);
 
     expect(status(root).textContent).toContain("2");
-    const radios = root.querySelectorAll('input[type="radio"]');
-    expect(radios).toHaveLength(2);
-
-    radios[0].dispatchEvent(new Event("click", { bubbles: true }));
+    const options = root.querySelectorAll("wuik-radio-option");
+    expect(Array.from(options).map((o) => o.textContent)).toEqual([
+      "pack/stage.def",
+      "pack/alt.def",
+    ]);
+    const group = root.querySelector("wuik-radio-group") as HTMLElement;
     const confirmButton = root.querySelector(
       '[data-action="confirm-selection"]',
-    ) as HTMLButtonElement;
-    expect(confirmButton.disabled).toBe(false);
+    ) as HTMLElement;
+    expect(confirmButton.hasAttribute("disabled")).toBe(true);
+
+    group.dispatchEvent(
+      new CustomEvent("wuik-change", { detail: { value: "0" } }),
+    );
+    expect(confirmButton.hasAttribute("disabled")).toBe(false);
     confirmButton.dispatchEvent(new Event("click", { bubbles: true }));
 
-    await vi.waitFor(() => {
-      expect(onLoaded).toHaveBeenCalledTimes(1);
-    });
+    await vi.waitFor(
+      () => {
+        expect(onLoaded).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 5000 },
+    );
+    expect(onLoaded.mock.calls[0][0].relativePath).toBe("pack/stage.def");
   });
 
-  it("shows a clear error and a recovery action when no .def file is found", async () => {
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded: vi.fn(),
-      bridgeOptions: testBridgeOptions,
-    });
+  it("puts the drop zone in its error state, with a recovery action, when no .def file is found", async () => {
+    const root = render();
 
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("readme.txt"), "pack/readme.txt"),
-    ]);
+    await selectFolder(root, [entry("readme.txt", "pack/readme.txt")]);
 
     expect(status(root).textContent?.toLowerCase()).toContain(".def");
-    expect(
-      status(root).classList.contains("stage-file-input__status--error"),
-    ).toBe(true);
+    expect(dropZone(root).getAttribute("error")).toBe(
+      "This folder could not be loaded.",
+    );
     const resetButton = root.querySelector(
       '[data-action="reset"]',
-    ) as HTMLButtonElement;
+    ) as HTMLElement;
     expect(resetButton.hidden).toBe(false);
   });
 
   it("names the exact referenced file when the sprite sheet can't be found anywhere in the folder", async () => {
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded: vi.fn(),
-      bridgeOptions: testBridgeOptions,
-    });
+    const root = render();
 
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("stage.def", sampleDefText), "pack/stage.def"),
-    ]);
+    await selectFolder(root, [stageEntry()]);
 
     expect(status(root).textContent).toContain("stage0.sff");
-    expect(
-      status(root).classList.contains("stage-file-input__status--error"),
-    ).toBe(true);
+    expect(dropZone(root).hasAttribute("error")).toBe(true);
   });
 
   it("reports ambiguity when more than one file matches the referenced sprite sheet name", async () => {
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded: vi.fn(),
-      bridgeOptions: testBridgeOptions,
-    });
+    const root = render();
 
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("stage.def", sampleDefText), "pack/stage.def"),
-      withRelativePath(makeFile("stage0.sff", "a"), "pack/a/stage0.sff"),
-      withRelativePath(makeFile("stage0.sff", "b"), "pack/b/stage0.sff"),
+    await selectFolder(root, [
+      stageEntry(),
+      entry("stage0.sff", "pack/a/stage0.sff", "a"),
+      entry("stage0.sff", "pack/b/stage0.sff", "b"),
     ]);
 
     expect(status(root).textContent?.toLowerCase()).toContain("stage0.sff");
-    expect(
-      status(root).classList.contains("stage-file-input__status--error"),
-    ).toBe(true);
+    expect(dropZone(root).hasAttribute("error")).toBe(true);
   });
 
-  it("gathers dropped folder contents and loads the stage the same way as the picker", async () => {
-    const onLoaded = vi.fn();
-    const root = document.createElement("div");
-    renderStageFileInput(root, { onLoaded, bridgeOptions: testBridgeOptions });
+  it("choosing another folder clears the error and resets and focuses the drop zone", async () => {
+    const root = render();
+    await selectFolder(root, [entry("readme.txt", "pack/readme.txt")]);
+    const zone = dropZone(root) as HTMLElement & {
+      reset: () => void;
+      focus: () => void;
+    };
+    zone.reset = vi.fn();
+    zone.focus = vi.fn();
 
-    dispatchDrop(dropZone(root), [
-      fakeFileEntry("/pack/stage.def", makeFile("stage.def", sampleDefText)),
-      fakeFileEntry("/pack/stage0.sff", makeFile("stage0.sff", "sff-bytes")),
-    ]);
-
-    await vi.waitFor(() => {
-      expect(onLoaded).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("fully clears a previous error before a newly picked folder starts loading", async () => {
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded: vi.fn(),
-      bridgeOptions: testBridgeOptions,
-    });
-
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("readme.txt"), "pack/readme.txt"),
-    ]);
-    expect(
-      status(root).classList.contains("stage-file-input__status--error"),
-    ).toBe(true);
-
-    const resetButton = root.querySelector(
-      '[data-action="reset"]',
-    ) as HTMLButtonElement;
-    resetButton.dispatchEvent(new Event("click", { bubbles: true }));
+    (root.querySelector('[data-action="reset"]') as HTMLElement).dispatchEvent(
+      new Event("click", { bubbles: true }),
+    );
 
     expect(status(root).textContent).toBe("");
-    expect(
-      status(root).classList.contains("stage-file-input__status--error"),
-    ).toBe(false);
+    expect(zone.hasAttribute("error")).toBe(false);
+    expect(zone.reset).toHaveBeenCalledTimes(1);
+    expect(zone.focus).toHaveBeenCalledTimes(1);
   });
 
   it("re-renders an already-shown error message in the new language on a live locale change", async () => {
     await initAppI18n();
-    const root = document.createElement("div");
-    renderStageFileInput(root, {
-      onLoaded: vi.fn(),
-      bridgeOptions: testBridgeOptions,
-    });
+    const root = render();
 
-    await selectViaPicker(root, [
-      withRelativePath(makeFile("readme.txt"), "pack/readme.txt"),
-    ]);
+    await selectFolder(root, [entry("readme.txt", "pack/readme.txt")]);
     expect(status(root).textContent).toContain(".def file found");
 
     const instance = await initAppI18n();
     await instance.changeLanguage("fr");
     expect(status(root).textContent).toContain(".def trouvé");
-    expect(label(root).textContent).toContain("Sélectionnez");
+    expect(dropZone(root).textContent).toContain("Sélectionnez");
+    expect(dropZone(root).getAttribute("error")).toBe(
+      "Ce dossier n'a pas pu être chargé.",
+    );
 
     await instance.changeLanguage("en");
   });
 });
-
-function label(root: HTMLElement): HTMLLabelElement {
-  return root.querySelector(".stage-file-input__label") as HTMLLabelElement;
-}

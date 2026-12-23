@@ -15,21 +15,50 @@ export function canvasFactor(localCoordWidth: number): number {
   return Math.max(1, Math.ceil(localCoordWidth / GAME_VIEW.width - 0.01));
 }
 
-/**
- * The camera the game starts a round with: Ikemen GO's `Pos` is relative to the
- * stage's `startx`/`starty`, so it is the origin, at the stage's `startzoom`
- * (1 when absent). `panX` is how far the preview has panned, in view pixels.
- */
-export function gameWindowCamera(
-  bgDef: StageData["bgDef"],
-  panX: number,
-): BGCamera {
-  const zoom = bgDef.startZoom ?? 1;
-  return { x: panX, y: 0, zoom: zoom > 0 ? zoom : 1 };
-}
-
 /** Ikemen GO's `LegacyZoomMin`, the zoom out an `autozoom` stage gets when it writes none (stage's `ResolveCameraZoom`). */
 const AUTO_ZOOM_OUT = 5 / 8;
+
+/**
+ * The zoom a match settles at with the fighters near the middle, which is what
+ * the game window shows. Ikemen GO's camera starts at `startzoom`, but its first
+ * update holds the scale to `ScaleBound` (camera.go:288-296): between `MinScale`
+ * and `zoomin`, as soon as the stage zooms at all (`zoomin`, `zoomout` or
+ * `autozoom`); a stage that does not zoom stays at 1. `MinScale` is
+ * `max(zoomout, min(zoomin, gameWidth / (gameWidth + width of the camera
+ * bounds)))` (camera.go:187-194, the width in view pixels). So Training
+ * (startzoom 1, zoomin 0.8) is at 0.8, not 1.
+ * shortcut: the fighters are taken near the middle (they zoom the camera out
+ * when they go far apart) and an `autozoom` stage's own height term in
+ * `MinScale` is left out; upgrade when a stage needs a fighter-aware camera.
+ */
+function settledZoom(stage: StageData): number {
+  const { bgDef, cameraBounds } = stage;
+  const zoomIn = bgDef.zoomIn > 0 ? bgDef.zoomIn : 1;
+  let zoomOut = bgDef.zoomOut > 0 ? bgDef.zoomOut : 1;
+  if (bgDef.autoZoom && zoomOut === 1) zoomOut = AUTO_ZOOM_OUT;
+  const zooms = bgDef.autoZoom || zoomIn !== 1 || zoomOut !== 1;
+  if (!zooms) return 1;
+
+  const startZoom = bgDef.startZoom ?? 1;
+  const start = startZoom > 0 ? startZoom : 1;
+  const localWidth = bgDef.localCoordWidth > 0 ? bgDef.localCoordWidth : 320;
+  const localScale = GAME_VIEW.width / localWidth;
+  const boundsWidth =
+    Math.abs(cameraBounds.right - cameraBounds.left) * localScale;
+  const widthScale = GAME_VIEW.width / (GAME_VIEW.width + boundsWidth);
+  const minScale = Math.max(zoomOut, Math.min(zoomIn, widthScale));
+  return Math.max(minScale, Math.min(zoomIn, start));
+}
+
+/**
+ * The camera the game window looks through: Ikemen GO's `Pos` is relative to
+ * the stage's `startx`/`starty`, so it is the origin, at the zoom a match
+ * settles at (`settledZoom`). `panX` is how far the camera has moved, in view
+ * pixels.
+ */
+export function gameWindowCamera(stage: StageData, panX: number): BGCamera {
+  return { x: panX, y: 0, zoom: settledZoom(stage) };
+}
 
 /**
  * How far Ikemen GO moves the stage on the view when its localcoord height is
@@ -115,7 +144,7 @@ export function overviewCamera(stage: StageData, panX: number): BGCamera {
   const startY = bgDef.cameraStartY ?? 0;
   const middleX = (cameraBounds.left + cameraBounds.right) / 2 - startX;
 
-  const gameZoom = gameWindowCamera(bgDef, 0).zoom;
+  const gameZoom = gameWindowCamera(stage, 0).zoom;
   const artScale = bgDef.hires ? 0.5 : 1;
   const ground = (bgDef.resolvedZOffset ?? 0) * localScale;
   const correction = aspectCorrection(bgDef, localScale);

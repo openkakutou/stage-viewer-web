@@ -7,21 +7,20 @@
     "dropHint": "…or drag and drop a stage folder here",
     "resetButton": "Choose a different folder",
     "selectionPrompt": "Which file is the stage?",
-    "candidateGroupLabel": "Candidate stage files",
     "confirmSelection": "Load selected file",
     "reading": "Reading…",
     "readingFile": "Reading {{fileName}}…",
     "needsSelection": "Found {{count}} possible stage files — pick which one to load.",
     "success": "Loaded {{fileName}}. Sprite sheet: {{sffFileName}}.",
-    "errorNoFilesDrop": "Couldn't read anything from the dropped folder — your browser may not support folder drag-and-drop here. Try the folder picker button instead.",
-    "errorNoFilesPicker": "This folder is empty — pick a folder that contains the stage's .def file.",
     "errorNoCandidate": "No .def file found in this folder — expected one like stage.def.",
     "errorReadFile": "Could not read {{fileName}}: {{message}}",
     "errorParseFile": "Could not parse {{fileName}}: {{message}}",
     "errorSpriteNotReferenced": "{{fileName}} doesn't reference a sprite sheet.",
     "errorSpriteNotFound": "{{fileName}} references \"{{referencedName}}\", but that file wasn't found anywhere in the folder.",
     "errorSpriteAmbiguous": "{{fileName}} references \"{{referencedName}}\", but {{count}} files in the folder share that name — could not tell which one to use.",
-    "errorSpriteReadFile": "Could not read {{sffFileName}}: {{message}}"
+    "errorSpriteReadFile": "Could not read {{sffFileName}}: {{message}}",
+    "errorNoFiles": "This folder is empty — pick a folder that contains the stage's .def file.",
+    "errorShort": "This folder could not be loaded."
   },
   "characteristics": {
     "unknown": "Unknown",
@@ -51,7 +50,12 @@
     "statusInvalidSprite": "invalid sprite reference",
     "viewModeLabel": "View",
     "viewModeOverview": "Overview",
-    "viewModeGameWindow": "Game window"
+    "viewModeGameWindow": "Game window",
+    "step": "Step",
+    "hide": "Hide",
+    "show": "Show",
+    "showAlone": "Show alone",
+    "stageLabel": "Stage: drag it or use the arrow keys to move the camera"
   },
   "model": {
     "loadingPreview": "Loading 3D preview…",
@@ -64,5 +68,42 @@
     "environmentReadError": "The lighting file \"{{fileName}}\" could not be read: {{message}}",
     "webglUnavailable": "This browser or environment could not create a WebGL renderer for the 3D preview.",
     "modelLoadError": "The 3D model could not be loaded: {{message}}"
+  },
+  "shell": {
+    "section": {
+      "preview": "Preview",
+      "layers": "Layers",
+      "details": "Details",
+      "files": "Files"
+    },
+    "help": {
+      "preview": "The stage as a match shows it. Drag it or use the arrow keys to move the camera and see the parallax.",
+      "layers": "Every background layer, back to front. Select one to outline it on the stage.",
+      "details": "Name, author, camera bounds and stage boundaries.",
+      "files": "The files of the folder this stage was read from."
+    },
+    "openStage": "Open another stage…",
+    "openDialog": {
+      "heading": "Open another stage"
+    }
+  },
+  "launchScreen": {
+    "intro": "See a MUGEN or Ikemen GO stage as a match shows it, move its camera, play its animations and inspect its layers.",
+    "features": {
+      "preview": "the stage as a match shows it, with its camera, animations and controllers.",
+      "layers": "every background layer, to outline, hide or show alone.",
+      "details": "name, author, camera bounds and stage boundaries.",
+      "files": "the stage file, sprite sheet and 3D model it was read from."
+    }
+  },
+  "files": {
+    "stageFile": "Stage file",
+    "spriteSheet": "Sprite sheet",
+    "model": "3D model",
+    "modelNone": "None: a 2D stage",
+    "modelLit": "{{model}}, lit by {{environment}}",
+    "notFound": "{{name}} was not found in the folder",
+    "ambiguous": "{{name}} matches several files",
+    "readError": "{{name}} could not be read"
   }
 }

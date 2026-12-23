@@ -134,7 +134,7 @@ describe("overviewCamera, against the module's placement", () => {
       if (!loaded.ok) throw new Error(loaded.error);
       const stage = loaded.stage;
       const localScale = GAME_VIEW.width / stage.bgDef.localCoordWidth;
-      const game = gameWindowCamera(stage.bgDef, 0);
+      const game = gameWindowCamera(stage, 0);
       const lowestGame: BGCamera = {
         x: 0,
         y: stage.cameraBounds.low * localScale * game.zoom,

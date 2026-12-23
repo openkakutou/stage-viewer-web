@@ -331,8 +331,10 @@ describe("renderBackgroundPreview", () => {
       expect(root.querySelectorAll(".background-preview__row")).toHaveLength(1);
     });
 
-    const playButton = root.querySelector<HTMLElement>("wuik-button");
-    expect(playButton?.textContent).toBe("Play");
+    const playButton = Array.from(
+      root.querySelectorAll<HTMLElement>("wuik-button"),
+    ).find((button) => button.textContent === "Play");
+    expect(playButton).toBeDefined();
 
     const instance = await initAppI18n();
     await instance.changeLanguage("fr");
@@ -713,7 +715,7 @@ describe("renderBackgroundPreview", () => {
         await vi.waitFor(() => {
           expect(drawComposition).toHaveBeenCalled();
         });
-        const group = root.querySelector("wuik-radio-group") as HTMLElement;
+        const group = root.querySelector("wuik-select") as HTMLElement;
         group.dispatchEvent(
           new CustomEvent("wuik-change", {
             detail: { value: "game-window" },
@@ -980,8 +982,8 @@ describe("renderBackgroundPreview", () => {
     expect(drawComposition).toHaveBeenCalledTimes(1);
     const call = drawComposition.mock.calls[0];
     expect(call?.[2]).toBe(1); // selectedElementIndex
-    expect(rows[1]?.getAttribute("aria-current")).toBe("true");
-    expect(rows[0]?.hasAttribute("aria-current")).toBe(false);
+    expect(rows[1]?.hasAttribute("selected")).toBe(true);
+    expect(rows[0]?.hasAttribute("selected")).toBe(false);
   });
 });
 
@@ -1161,7 +1163,19 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
     });
     stage.bgDef.zoomOut = 0.5;
 
-    await renderAndWait(stage);
+    const root = await renderAndWait(stage);
+    drawStage.mockClear();
+    const group = root.querySelector("wuik-select") as HTMLElement;
+    group.setAttribute("value", "overview");
+    group.dispatchEvent(
+      new CustomEvent("wuik-change", {
+        detail: { value: "overview" },
+        bubbles: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(drawStage).toHaveBeenCalled();
+    });
 
     const call = drawStage.mock.calls.at(-1);
     // Bounds 400 wide plus one view at zoom 0.5 (640) = 1040 across 320
@@ -1492,58 +1506,6 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
       expect(drawStage).not.toHaveBeenCalled();
     });
   });
-
-  it("re-fits the viewport once on load, but not again on a playback tick whose visible extent is unchanged", async () => {
-    const root = document.createElement("div");
-    // The canvas is the game view, whatever the camera does: its size is
-    // stable tick to tick.
-    const stage = stageWithBounds([element({ startX: 1000 })]);
-    const drawComposition = vi.fn();
-    let queued: FrameRequestCallback | null = null;
-    const requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
-      queued = cb;
-      return 1;
-    });
-    const cancelAnimationFrame = vi.fn(() => {
-      queued = null;
-    });
-    const fire = (timestamp: number) => {
-      const cb = queued;
-      queued = null;
-      cb?.(timestamp);
-    };
-
-    renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
-      drawComposition,
-      requestAnimationFrame,
-      cancelAnimationFrame,
-    });
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalled();
-    });
-
-    const viewport = root.querySelector("wuik-viewport") as HTMLElement & {
-      resetToFit?: () => void;
-    };
-    const resetToFit = vi.fn();
-    viewport.resetToFit = resetToFit;
-
-    findPlayButton(root).click();
-    drawComposition.mockClear();
-    fire(0); // establishes lastFrameTimestamp; its own delta is 0 (no cameraX movement yet)
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(1);
-    });
-    drawComposition.mockClear();
-    fire(80); // a real elapsed delta now — cameraX advances, but this element ignores it
-    await vi.waitFor(() => {
-      expect(drawComposition).toHaveBeenCalledTimes(1);
-    });
-
-    expect(resetToFit).not.toHaveBeenCalled();
-  });
 });
 
 describe("renderBackgroundPreview — missing localcoord fallback (backlog item 016)", () => {
@@ -1574,6 +1536,31 @@ describe("renderBackgroundPreview — missing localcoord fallback (backlog item 
     expect(canvas?.width).toBe(320);
     expect(canvas?.height).toBe(240);
     expect(stack?.style.aspectRatio).toBe("320 / 240");
+  });
+
+  it("tells the stylesheet the stage's shape as a number, inside an area the stage can be sized to fit", async () => {
+    const root = document.createElement("div");
+    const stage = stageWith([element()]);
+    stage.bgDef.localCoordWidth = 1280;
+    stage.bgDef.localCoordHeight = 720;
+
+    renderBackgroundPreview(root, stage, new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
+        false,
+      );
+    });
+
+    const stack = root.querySelector<HTMLElement>(".background-preview__stack");
+    // The game window is looked at through the 320x240 view: 4 / 3, whatever the localcoord.
+    expect(Number(stack?.style.getPropertyValue("--stack-ratio"))).toBeCloseTo(
+      4 / 3,
+      10,
+    );
+    expect(stack?.parentElement?.className).toBe("background-preview__area");
   });
 
   it("still renders a model-based stage's stack at 320x240 (not 0x0) when its own [StageInfo] also omits localcoord", () => {
@@ -1637,8 +1624,8 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
   }
 
   function findViewModeGroup(root: HTMLElement): HTMLElement {
-    const group = root.querySelector("wuik-radio-group");
-    if (!group) throw new Error("view mode radio group not found");
+    const group = root.querySelector("wuik-select");
+    if (!group) throw new Error("view mode select not found");
     return group as HTMLElement;
   }
 
@@ -1649,7 +1636,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     );
   }
 
-  it("shows the overview/game-window toggle, defaulting to overview, for a 2D stage", async () => {
+  it("shows the overview/game-window toggle, defaulting to the game window as a match frames the stage, for a 2D stage", async () => {
     const root = document.createElement("div");
     const stage = stageWithBounds([element({ startX: 1000, startY: 1000 })]);
 
@@ -1664,9 +1651,9 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     });
 
     const group = findViewModeGroup(root);
-    expect(group.getAttribute("value")).toBe("overview");
+    expect(group.getAttribute("value")).toBe("game-window");
     const options = Array.from(
-      root.querySelectorAll("wuik-radio-option"),
+      root.querySelectorAll("option"),
     ) as HTMLElement[];
     expect(options.map((o) => o.getAttribute("value"))).toEqual([
       "overview",
@@ -1697,7 +1684,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
       );
     });
 
-    expect(root.querySelector("wuik-radio-group")).toBeNull();
+    expect(root.querySelector("wuik-select")).toBeNull();
     const canvas = root.querySelector<HTMLCanvasElement>("canvas");
     expect(canvas?.width).toBe(320);
     expect(canvas?.height).toBe(240);
@@ -1708,7 +1695,10 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const stage = stageWithBounds([element()], {
       cameraBounds: { left: -100, right: 300, high: -60, low: 20 },
     });
+    // A stage that zooms: the game window plays at its start zoom, held to zoomin.
     stage.bgDef.startZoom = 0.8;
+    stage.bgDef.zoomIn = 0.8;
+    stage.bgDef.zoomOut = 0.5;
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
@@ -1719,10 +1709,15 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     await vi.waitFor(() => {
       expect(drawComposition).toHaveBeenCalled();
     });
+    const group = findViewModeGroup(root);
+    drawComposition.mockClear();
+    changeViewMode(group, "overview");
+    await vi.waitFor(() => {
+      expect(drawComposition).toHaveBeenCalled();
+    });
     // Overview: halfway through the camera bounds.
     expect(drawStage.mock.calls.at(-1)?.[2]).toMatchObject({ x: 100 });
 
-    const group = findViewModeGroup(root);
     drawComposition.mockClear();
     changeViewMode(group, "game-window");
 
@@ -1853,11 +1848,11 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
       resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
     });
     await vi.waitFor(() => {
-      expect(root.querySelector("wuik-radio-group")).not.toBeNull();
+      expect(root.querySelector("wuik-select")).not.toBeNull();
     });
 
     const options = Array.from(
-      root.querySelectorAll("wuik-radio-option"),
+      root.querySelectorAll("option"),
     ) as HTMLElement[];
     expect(options[0]?.textContent).toBe("Overview");
     expect(options[1]?.textContent).toBe("Game window");
@@ -1912,5 +1907,389 @@ describe("renderBackgroundPreview — blended layers (backlog items 022, 026)", 
         c.kind === "sprite" ? c.blend : null,
       ),
     ).toEqual([OPAQUE, addAlpha]);
+  });
+});
+
+describe("renderBackgroundPreview — layers list in its own container", () => {
+  it("builds the layer list, and its decoding status, in the given container instead of beside the stage", async () => {
+    const root = document.createElement("div");
+    const layersRoot = document.createElement("div");
+
+    renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      layersRoot,
+    });
+
+    expect(
+      layersRoot.querySelector(".background-preview__status"),
+    ).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(
+        layersRoot.querySelectorAll(".background-preview__row"),
+      ).toHaveLength(1);
+    });
+    expect(layersRoot.querySelector(".background-preview__status")).toBeNull();
+    expect(root.querySelector(".background-preview__row")).toBeNull();
+    expect(root.querySelector(".background-preview__stack")).not.toBeNull();
+  });
+
+  it("keeps the play, reset and view controls with the stage, not in the layers container", async () => {
+    const root = document.createElement("div");
+    const layersRoot = document.createElement("div");
+
+    renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      layersRoot,
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector("wuik-select")).not.toBeNull();
+    });
+
+    const labels = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll("wuik-button")).map(
+        (button) => button.textContent,
+      );
+    expect(labels(layersRoot)).toEqual(["Hide", "Show alone"]);
+    expect(labels(root)).toEqual(["Play", "Step", "Reset"]);
+  });
+});
+
+describe("renderBackgroundPreview — the camera, the playback buttons and the layer actions", () => {
+  const bounds = { left: -100, right: 300, high: -60, low: 20 };
+
+  async function renderReady(
+    extra: Partial<BackgroundPreviewOptions> = {},
+    layerCount = 1,
+  ): Promise<HTMLElement> {
+    const root = document.createElement("div");
+    const stage = stageWith(
+      Array.from({ length: layerCount }, (_, i) =>
+        element({ name: `layer${i}` }),
+      ),
+    );
+    stage.cameraBounds = bounds;
+    renderBackgroundPreview(root, stage, new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels(
+        Array.from(
+          { length: layerCount },
+          () => onePixelResult[0],
+        ) as SpritePixelResult[],
+      ),
+      ...extra,
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
+        false,
+      );
+    });
+    return root;
+  }
+
+  function lastCamera(): { x: number; y: number; zoom: number } {
+    return drawStage.mock.calls.at(-1)?.[2];
+  }
+
+  /** A canvas 640 screen pixels wide shows the 320 pixel game view at 2 screen pixels to a view pixel. */
+  function sizeCanvas(root: HTMLElement): HTMLElement {
+    const canvas = root.querySelector("canvas") as HTMLCanvasElement;
+    canvas.getBoundingClientRect = () =>
+      ({ width: 640, height: 480 }) as DOMRect;
+    return canvas;
+  }
+
+  function pointer(
+    target: HTMLElement,
+    type: "pointerdown" | "pointermove" | "pointerup",
+    clientX: number,
+    clientY: number,
+  ): void {
+    target.dispatchEvent(
+      new MouseEvent(type, { clientX, clientY, bubbles: true }),
+    );
+  }
+
+  it("starts on the game's own camera, the origin", async () => {
+    await renderReady();
+
+    expect(lastCamera()).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it("moves the camera against a drag, in stage units, and draws again", async () => {
+    const root = await renderReady();
+    const canvas = sizeCanvas(root);
+
+    pointer(canvas, "pointerdown", 300, 200);
+    pointer(canvas, "pointermove", 260, 200); // 40 screen pixels left = 20 view pixels
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(20);
+    });
+    pointer(canvas, "pointerup", 260, 200);
+    pointer(canvas, "pointermove", 100, 200); // no button down: nothing moves
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(lastCamera().x).toBe(20);
+  });
+
+  it("keeps a dragged camera inside the stage's camera bounds", async () => {
+    const root = await renderReady();
+    const canvas = sizeCanvas(root);
+
+    pointer(canvas, "pointerdown", 600, 200);
+    pointer(canvas, "pointermove", -9000, 200);
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(300); // boundright
+    });
+    pointer(canvas, "pointermove", 9000, 200);
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(-100); // boundleft
+    });
+  });
+
+  it("moves the camera with the arrow keys when the stage has the focus, held to the bounds", async () => {
+    const root = await renderReady();
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    expect(stack.tabIndex).toBe(0);
+
+    stack.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(8);
+    });
+    for (let i = 0; i < 60; i++) {
+      stack.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+    }
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(300);
+    });
+    stack.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    await vi.waitFor(() => {
+      expect(lastCamera().y).toBe(8);
+    });
+  });
+
+  it("does not draw again for a key that is not an arrow", async () => {
+    const root = await renderReady();
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    drawStage.mockClear();
+
+    stack.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "a", bubbles: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(drawStage).not.toHaveBeenCalled();
+  });
+
+  it("does not let playing move the camera", async () => {
+    const callbacks: FrameRequestCallback[] = [];
+    const root = await renderReady({
+      requestAnimationFrame: (cb) => callbacks.push(cb),
+      cancelAnimationFrame: () => {},
+    });
+
+    findButton(root, "Play").click();
+    callbacks.shift()?.(0);
+    await vi.waitFor(() => {
+      expect(callbacks).toHaveLength(1);
+    });
+    callbacks.shift()?.(50);
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBeGreaterThan(0);
+    });
+
+    expect(lastCamera()).toMatchObject({ x: 0, y: 0 });
+  });
+
+  it("Reset puts the camera back at the start and the playback at tick 0", async () => {
+    const root = await renderReady();
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    stack.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(8);
+    });
+
+    findButton(root, "Reset").click();
+
+    await vi.waitFor(() => {
+      expect(lastCamera().x).toBe(0);
+    });
+    expect(drawStage.mock.calls.at(-1)?.[1]).toBe(0);
+  });
+
+  function findButton(root: HTMLElement, label: string): HTMLElement {
+    const button = Array.from(root.querySelectorAll("wuik-button")).find(
+      (el) => el.textContent === label,
+    );
+    if (!button) throw new Error(`button ${label} not found`);
+    return button as HTMLElement;
+  }
+
+  it("Step shows the next tick while paused, and is off while playing", async () => {
+    const callbacks: FrameRequestCallback[] = [];
+    const root = await renderReady({
+      requestAnimationFrame: (cb) => callbacks.push(cb),
+      cancelAnimationFrame: () => {},
+    });
+    const step = findButton(root, "Step");
+    expect(step.hasAttribute("disabled")).toBe(false);
+
+    step.click();
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBe(1);
+    });
+    step.click();
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBe(2);
+    });
+
+    findButton(root, "Play").click();
+    expect(step.hasAttribute("disabled")).toBe(true);
+    findButton(root, "Pause").click();
+    expect(step.hasAttribute("disabled")).toBe(false);
+  });
+
+  function plannedIndices(drawComposition: ReturnType<typeof vi.fn>): number[] {
+    const plan = drawComposition.mock.calls.at(-1)?.[1] as {
+      elementIndex: number;
+    }[];
+    return plan.map((command) => command.elementIndex);
+  }
+
+  function actionButtons(root: HTMLElement, row: number): HTMLElement[] {
+    const item = root.querySelectorAll(".background-preview__item")[
+      row
+    ] as HTMLElement;
+    return Array.from(item.querySelectorAll("wuik-button"));
+  }
+
+  it("hides a layer from its row, and shows it again", async () => {
+    const drawComposition = vi.fn();
+    const root = await renderReady({ drawComposition }, 3);
+    await vi.waitFor(() => {
+      expect(root.querySelectorAll(".background-preview__item")).toHaveLength(
+        3,
+      );
+    });
+    expect(plannedIndices(drawComposition)).toEqual([0, 1, 2]);
+    const [hide] = actionButtons(root, 1);
+    expect(hide.textContent).toBe("Hide");
+
+    hide.click();
+
+    expect(plannedIndices(drawComposition)).toEqual([0, 2]);
+    expect(hide.textContent).toBe("Show");
+    hide.click();
+    expect(plannedIndices(drawComposition)).toEqual([0, 1, 2]);
+    expect(hide.textContent).toBe("Hide");
+  });
+
+  it("shows a layer alone from its row, and goes back to every layer on the second press", async () => {
+    const drawComposition = vi.fn();
+    const root = await renderReady({ drawComposition }, 3);
+    await vi.waitFor(() => {
+      expect(root.querySelectorAll(".background-preview__item")).toHaveLength(
+        3,
+      );
+    });
+    const [, alone] = actionButtons(root, 2);
+    expect(alone.textContent).toBe("Show alone");
+
+    alone.click();
+
+    expect(plannedIndices(drawComposition)).toEqual([2]);
+    expect(alone.getAttribute("aria-pressed")).toBe("true");
+    alone.click();
+    expect(plannedIndices(drawComposition)).toEqual([0, 1, 2]);
+    expect(alone.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("still outlines the selected layer while others are hidden, and not one that is hidden", async () => {
+    const drawComposition = vi.fn();
+    const root = await renderReady({ drawComposition }, 2);
+    await vi.waitFor(() => {
+      expect(root.querySelectorAll(".background-preview__item")).toHaveLength(
+        2,
+      );
+    });
+    (
+      root.querySelectorAll(".background-preview__row")[1] as HTMLElement
+    ).click();
+    expect(drawComposition.mock.calls.at(-1)?.[2]).toBe(1);
+
+    actionButtons(root, 0)[0].click(); // hide layer 0
+
+    expect(drawComposition.mock.calls.at(-1)?.[2]).toBe(1);
+    expect(plannedIndices(drawComposition)).toEqual([1]);
+  });
+
+  it("marks the stage as movable in the game window only, not in the overview", async () => {
+    const root = await renderReady();
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    const select = root.querySelector("wuik-select") as HTMLElement;
+    expect(stack.classList.contains("background-preview__stack--movable")).toBe(
+      true,
+    );
+
+    select.dispatchEvent(
+      new CustomEvent("wuik-change", { detail: { value: "overview" } }),
+    );
+    expect(stack.classList.contains("background-preview__stack--movable")).toBe(
+      false,
+    );
+    await vi.waitFor(() => {
+      expect(drawStage).toHaveBeenCalledTimes(2); // the first draw, then the overview's
+    });
+    drawStage.mockClear();
+    stack.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(drawStage).not.toHaveBeenCalled();
+  });
+
+  it("offers no camera control for a 3D stage, whose model has a camera of its own", async () => {
+    const root = document.createElement("div");
+    const stage = stageWith([element()]);
+    renderBackgroundPreview(root, stage, new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      renderModelPreview: vi.fn(),
+      modelAssets: {
+        status: "success",
+        modelBytes: new Uint8Array([1]),
+        modelFileName: "stage.glb",
+        environmentBytes: null,
+        environmentFileName: null,
+      },
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
+        false,
+      );
+    });
+
+    expect(
+      root
+        .querySelector(".background-preview__stack")
+        ?.hasAttribute("tabindex"),
+    ).toBe(false);
   });
 });

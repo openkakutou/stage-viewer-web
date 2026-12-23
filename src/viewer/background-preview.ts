@@ -10,7 +10,6 @@ import {
   setStageSprites as defaultSetStageSprites,
 } from "../wasm/bridge.ts";
 import type {
-  BGBlend,
   BGCamera,
   BGElement,
   DrawnLayer,
@@ -33,7 +32,16 @@ import {
   collectSpriteRequests,
   resolveLocalCoordSize,
   spriteRequestKey,
+  stepPlayback,
 } from "./background-composition.ts";
+import {
+  type CameraPosition,
+  arrowKeyStep,
+  cameraRange,
+  clampCamera,
+  dragCamera,
+  moduleCamera,
+} from "./camera-state.ts";
 // BG element browser + background preview renderer (backlog item 004): a
 // side list of every configured BG element next to a composed, live
 // canvas preview — the first pixel-level rendering feature in this app.
@@ -56,20 +64,26 @@ import {
 // consultation: this scene already uses placeholders/errors as part of its
 // visual vocabulary, so a subtractive highlight would read as another
 // layer failing rather than a selection).
-import { drawBlendedSprite } from "./blend-draw.ts";
+import { defaultDrawComposition } from "./canvas-draw.ts";
+import { type LayerList, buildLayerList } from "./layer-list.ts";
+import {
+  INITIAL_VISIBILITY,
+  type LayerVisibility,
+  isLayerVisible,
+  toggleHidden,
+  toggleShowAlone,
+} from "./layer-visibility.ts";
 import {
   type ModelPreviewControl,
   type ModelPreviewOptions,
   renderModelPreview as defaultRenderModelPreview,
 } from "./model-preview.ts";
-
-/** How a layer is drawn when nothing says otherwise (and over a 3D layer): opaque, palette index 0 transparent. */
-const DEFAULT_BLEND: BGBlend = {
-  mode: "none",
-  src: 255,
-  dst: 0,
-  masked: true,
-};
+import {
+  type ViewMode,
+  buildModelControls,
+  buildTransportControls,
+  buildViewModeSelect,
+} from "./preview-controls.ts";
 
 export interface BackgroundPreviewOptions {
   /** Decodes sprite sheet metadata via the WASM bridge. Defaults to the real bridge; injectable for testing. */
@@ -98,10 +112,34 @@ export interface BackgroundPreviewOptions {
    * nothing this option controls.
    */
   modelAssets?: ModelAssetsResolution;
+  /** Where the layer list (and its decoding status) is built. Defaults to beside the stage, inside the preview. */
+  layersRoot?: HTMLElement;
   /** Renders the 3D model layer. Defaults to the real renderer; injectable for testing. */
   renderModelPreview?: typeof defaultRenderModelPreview;
   /** Forwarded to the 3D model layer's own loaders/renderer construction; injectable for testing. */
   modelPreviewOptions?: ModelPreviewOptions;
+}
+
+/**
+ * The shape of the box the stage is drawn in: the aspect ratio itself, and the
+ * same as a number for the stylesheet, which sizes the box to the largest one
+ * of that shape that fits its area (a `calc()` cannot divide two lengths).
+ */
+function setStackShape(
+  stack: HTMLElement,
+  width: number,
+  height: number,
+): void {
+  stack.style.aspectRatio = `${width} / ${height}`;
+  stack.style.setProperty("--stack-ratio", String(width / height));
+}
+
+/** The area the stage's box is sized to fit, taking all the room the controls leave. */
+function areaAround(stack: HTMLElement): HTMLElement {
+  const area = document.createElement("div");
+  area.className = "background-preview__area";
+  area.appendChild(stack);
+  return area;
 }
 
 /**
@@ -150,6 +188,7 @@ export function renderBackgroundPreview(
   stopPlaybackByRoot.delete(root);
 
   root.replaceChildren();
+  options.layersRoot?.replaceChildren();
   if (stage === null) return;
   // Captured as its own binding (not just narrowed) so the nested `finish`
   // function declaration below keeps the non-null type — TS narrowing from
@@ -259,11 +298,14 @@ export function renderBackgroundPreview(
     // stage's localcoord (model-camera.ts places the model for that view).
     const stack = document.createElement("div");
     stack.className = "background-preview__stack";
-    stack.style.aspectRatio = `${GAME_VIEW.width} / ${GAME_VIEW.height}`;
+    setStackShape(stack, GAME_VIEW.width, GAME_VIEW.height);
     mountModelLayer(stack);
     appendModeBadge(stack);
     const modelControls = buildModelControls(modelControl, localeRefreshers);
-    root.append(stack, modelControls);
+    const modelPanel = document.createElement("div");
+    modelPanel.className = "background-preview";
+    modelPanel.append(areaAround(stack), modelControls);
+    root.appendChild(modelPanel);
     const unsubscribeLocale = onLocaleChange(() => {
       for (const refresh of localeRefreshers) refresh();
     });
@@ -310,22 +352,24 @@ export function renderBackgroundPreview(
 
   const stack = document.createElement("div");
   stack.className = "background-preview__stack";
-  stack.style.aspectRatio = `${localCoordSize.width} / ${localCoordSize.height}`;
+  setStackShape(stack, localCoordSize.width, localCoordSize.height);
 
-  const viewport = document.createElement("wuik-viewport");
-  viewport.className = "background-preview__viewport";
   const canvas = document.createElement("canvas");
   canvas.className = "background-preview__canvas";
   canvas.hidden = true;
-  viewport.appendChild(canvas);
-  stack.appendChild(viewport);
+  stack.appendChild(canvas);
 
   if (hasModelLayer) {
-    mountModelLayer(stack); // prepended — ends up behind the viewport above
+    mountModelLayer(stack); // prepended — ends up behind the canvas
     appendModeBadge(stack);
   }
 
-  panel.append(list, stack);
+  if (options.layersRoot) {
+    options.layersRoot.appendChild(list);
+    panel.append(areaAround(stack));
+  } else {
+    panel.append(list, areaAround(stack));
+  }
   root.appendChild(panel);
 
   const requestAnimationFrameFn =
@@ -360,22 +404,25 @@ export function renderBackgroundPreview(
   // a later answer fails.
   let layers: readonly DrawnLayer[] | null = null;
   let layerByIndex = new Map<number, DrawnLayer>();
-  let rowMainSpansByIndex = new Map<number, HTMLElement>();
-  let rowStatusSpansByIndex = new Map<number, HTMLElement>();
+  let layerList: LayerList | null = null;
+  let visibility: LayerVisibility = INITIAL_VISIBILITY;
+  // Where the user has moved the camera, in stage units from its start, always
+  // inside the stage's camera bounds.
+  const range = cameraRange(loadedStage);
+  let cameraPosition: CameraPosition = { x: 0, y: 0 };
   let playbackState: PlaybackState = INITIAL_PLAYBACK_STATE;
   let isPlaying = false;
   // Backlog item 014: which sizing this 2D stage's canvas uses. Irrelevant
   // for a 3D (hasModelLayer) stage — rebuildPlanAndDraw's own condition
   // below already forces the fixed-window path for that case regardless of
   // this value, and the toggle controlling it is never even rendered then.
-  let viewMode: "overview" | "game-window" = "overview";
+  let viewMode: ViewMode = "game-window";
   let lastFrameTimestamp: number | null = null;
   let rafHandle: number | null = null;
   // Backlog item 013: the last canvas extent actually applied, so a resize
-  // (and the viewport re-fit that must accompany it) only happens when the
-  // newly computed extent genuinely differs from it — never on every
-  // playback tick just because the bbox was recomputed again. `null` until
-  // the first draw, so that first draw always counts as a change.
+  // only happens when the newly computed extent genuinely differs from it —
+  // never on every playback tick just because the bbox was recomputed again.
+  // `null` until the first draw, so that first draw always counts as a change.
   let lastCanvasWidth: number | null = null;
   let lastCanvasHeight: number | null = null;
 
@@ -390,16 +437,16 @@ export function renderBackgroundPreview(
     : GAME_VIEW;
   const factor = hasModelLayer ? 1 : canvasFactor(localCoordSize.width);
 
-  // The camera the module places the layers for: the pan on x, and for a 2D
-  // stage the game's starting camera (game window) or one that shows everything
-  // the game's camera can reach (overview).
+  // The camera the module places the layers for: for a 2D stage the game's
+  // starting camera moved to where the user has put it (game window) or one
+  // that shows everything the game's camera can reach (overview). A 3D stage's
+  // 2D layers stay on the origin: its model has a camera of its own.
   function currentCamera(): BGCamera {
-    const panX = playbackState.cameraX;
-    if (hasModelLayer) return { x: panX, y: 0, zoom: 1 };
+    if (hasModelLayer) return { x: 0, y: 0, zoom: 1 };
     if (viewMode === "game-window") {
-      return gameWindowCamera(loadedStage.bgDef, panX);
+      return moduleCamera(loadedStage, cameraPosition);
     }
-    return overviewCamera(loadedStage, panX);
+    return overviewCamera(loadedStage, 0);
   }
 
   // The stage is given to the module once, at the first placement, and freed
@@ -501,7 +548,10 @@ export function renderBackgroundPreview(
   }
 
   function rebuildPlanAndDraw(): void {
-    plan = buildDrawPlan(layers ?? [], pixelsByKey, factor);
+    const visibleLayers = (layers ?? []).filter((layer) =>
+      isLayerVisible(visibility, layer.index),
+    );
+    plan = buildDrawPlan(visibleLayers, pixelsByKey, factor);
     const width = view.width * factor;
     const height = view.height * factor;
 
@@ -510,38 +560,12 @@ export function renderBackgroundPreview(
     if (sizeChanged) {
       canvas.width = width;
       canvas.height = height;
-      stack.style.aspectRatio = `${width} / ${height}`;
+      setStackShape(stack, width, height);
       lastCanvasWidth = width;
       lastCanvasHeight = height;
     }
 
     drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
-    if (sizeChanged) resetViewportToFit(viewport);
-  }
-
-  function updateAnimRowLabels(): void {
-    for (const index of animatedElementIndices) {
-      const span = rowStatusSpansByIndex.get(index);
-      if (!span) continue;
-      const label = statusLabelFor(index);
-      span.textContent = label ? ` · ${label}` : "";
-    }
-  }
-
-  // Re-translates every already-rendered row's main text and status label
-  // in place on a live locale change — unlike `updateAnimRowLabels` (a
-  // per-tick refresh scoped to animated rows only), this covers every row,
-  // since a locale change can affect any of them regardless of type.
-  function refreshAllRowTexts(): void {
-    elements.forEach((element, index) => {
-      const mainSpan = rowMainSpansByIndex.get(index);
-      if (mainSpan) mainSpan.textContent = rowSummaryText(element);
-      const statusSpan = rowStatusSpansByIndex.get(index);
-      if (statusSpan) {
-        const label = statusLabelFor(index);
-        statusSpan.textContent = label ? ` · ${label}` : "";
-      }
-    });
   }
 
   async function tick(timestamp: number): Promise<void> {
@@ -563,50 +587,139 @@ export function renderBackgroundPreview(
   async function redrawAtCurrentTick(): Promise<void> {
     await resolveLayersForCurrentTick();
     rebuildPlanAndDraw();
-    updateAnimRowLabels();
+    layerList?.refreshStatuses(animatedElementIndices);
   }
 
-  function playPauseLabel(): string {
-    return isPlaying
-      ? t("background.pause", "Pause")
-      : t("background.play", "Play");
+  const transport = buildTransportControls(
+    {
+      onTogglePlay: () => {
+        isPlaying = !isPlaying;
+        modelControl?.setPlaying(isPlaying);
+        transport.showPlaying(isPlaying);
+        if (isPlaying) {
+          // Reset so a resume never counts the paused wall-clock gap as elapsed
+          // playback time — the very next tick's own delta is treated as 0.
+          lastFrameTimestamp = null;
+          rafHandle = requestAnimationFrameFn((t) => void tick(t));
+        } else if (rafHandle !== null) {
+          cancelAnimationFrameFn(rafHandle);
+          rafHandle = null;
+        }
+      },
+      onStep: () => {
+        playbackState = stepPlayback(playbackState);
+        void redrawAtCurrentTick();
+      },
+      onReset: () => {
+        playbackState = INITIAL_PLAYBACK_STATE;
+        cameraPosition = { x: 0, y: 0 };
+        modelControl?.reset();
+        // The next tick while playing measures its delta from the reset, not
+        // from the frame drawn before it.
+        lastFrameTimestamp = null;
+        void redrawAtCurrentTick();
+      },
+    },
+    localeRefreshers,
+  );
+
+  // Redraws arrive in the order the camera moved: a drag asks the module once
+  // per pointer move, and a slower answer must not overwrite a newer one.
+  let redrawQueue: Promise<void> = Promise.resolve();
+  function moveCameraTo(next: CameraPosition): void {
+    cameraPosition = clampCamera(next, range);
+    redrawQueue = redrawQueue.then(redrawAtCurrentTick);
   }
 
-  const playPauseButton = document.createElement("wuik-button");
-  playPauseButton.setAttribute("variant", "secondary");
-  playPauseButton.textContent = playPauseLabel();
-  localeRefreshers.push(() => {
-    playPauseButton.textContent = playPauseLabel();
-  });
-  playPauseButton.addEventListener("click", () => {
-    isPlaying = !isPlaying;
-    modelControl?.setPlaying(isPlaying);
-    playPauseButton.textContent = playPauseLabel();
-    if (isPlaying) {
-      // Reset so a resume never counts the paused wall-clock gap as elapsed
-      // playback time — the very next tick's own delta is treated as 0.
-      lastFrameTimestamp = null;
-      rafHandle = requestAnimationFrameFn((t) => void tick(t));
-    } else if (rafHandle !== null) {
-      cancelAnimationFrameFn(rafHandle);
-      rafHandle = null;
-    }
-  });
+  // The camera is moved by dragging the stage or with the arrow keys while it
+  // has the focus; only a 2D stage in the game window has a camera to move
+  // (the overview shows everything, a 3D stage's model has its own camera).
+  function cameraIsMovable(): boolean {
+    return !hasModelLayer && viewMode === "game-window";
+  }
 
-  const resetButton = document.createElement("wuik-button");
-  resetButton.setAttribute("variant", "secondary");
-  resetButton.textContent = t("background.reset", "Reset");
-  localeRefreshers.push(() => {
-    resetButton.textContent = t("background.reset", "Reset");
-  });
-  resetButton.addEventListener("click", () => {
-    playbackState = INITIAL_PLAYBACK_STATE;
-    modelControl?.reset();
-    // The next tick while playing measures its delta from the reset, not
-    // from the frame drawn before it.
-    lastFrameTimestamp = null;
-    void redrawAtCurrentTick();
-  });
+  function showMovable(): void {
+    stack.classList.toggle(
+      "background-preview__stack--movable",
+      cameraIsMovable(),
+    );
+  }
+  showMovable();
+
+  if (!hasModelLayer) {
+    stack.tabIndex = 0;
+    stack.setAttribute("role", "group");
+    stack.setAttribute(
+      "aria-label",
+      t(
+        "background.stageLabel",
+        "Stage: drag it or use the arrow keys to move the camera",
+      ),
+    );
+    localeRefreshers.push(() => {
+      stack.setAttribute(
+        "aria-label",
+        t(
+          "background.stageLabel",
+          "Stage: drag it or use the arrow keys to move the camera",
+        ),
+      );
+    });
+
+    stack.addEventListener("keydown", (event) => {
+      if (!cameraIsMovable()) return;
+      const step = arrowKeyStep(event.key);
+      if (step === null) return;
+      event.preventDefault();
+      moveCameraTo({
+        x: cameraPosition.x + step.x,
+        y: cameraPosition.y + step.y,
+      });
+    });
+
+    let drag: {
+      clientX: number;
+      clientY: number;
+      from: CameraPosition;
+    } | null = null;
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!cameraIsMovable()) return;
+      drag = {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        from: cameraPosition,
+      };
+      const pointerId = (event as PointerEvent).pointerId;
+      if (pointerId !== undefined) canvas.setPointerCapture?.(pointerId);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (drag === null) return;
+      const width = canvas.getBoundingClientRect().width;
+      if (width <= 0) return;
+      // Screen pixels to a stage unit: the view is GAME_VIEW.width pixels
+      // across the canvas, and a stage unit is `localScale` view pixels; y
+      // moves by the zoom as well, as `moduleCamera` scales it.
+      const localScale = GAME_VIEW.width / localCoordSize.width;
+      const screenPerUnit = (width / GAME_VIEW.width) * localScale;
+      const zoom = gameWindowCamera(loadedStage, 0).zoom;
+      moveCameraTo(
+        dragCamera(
+          drag.from,
+          {
+            dx: event.clientX - drag.clientX,
+            dy: event.clientY - drag.clientY,
+          },
+          { x: screenPerUnit, y: screenPerUnit * zoom },
+          range,
+        ),
+      );
+    });
+    const endDrag = (): void => {
+      drag = null;
+    };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+  }
 
   const unsubscribeLocale = onLocaleChange(() => {
     for (const refresh of localeRefreshers) refresh();
@@ -658,77 +771,56 @@ export function renderBackgroundPreview(
     await resolveLayersForCurrentTick();
 
     status.remove();
-    const built = buildList(elements, statusLabelFor, (index) => {
-      selectedElementIndex = index;
-      highlightRow(list, index);
-      drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+    layerList = buildLayerList({
+      elements,
+      statusLabelOf: statusLabelFor,
+      onSelect: (index) => {
+        selectedElementIndex = index;
+        layerList?.setSelected(index);
+        drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+      },
+      onToggleHidden: (index) => {
+        visibility = toggleHidden(visibility, index);
+        layerList?.showVisibility(visibility);
+        rebuildPlanAndDraw();
+      },
+      onToggleAlone: (index) => {
+        visibility = toggleShowAlone(visibility, index);
+        layerList?.showVisibility(visibility);
+        rebuildPlanAndDraw();
+      },
     });
-    rowMainSpansByIndex = built.mainSpansByIndex;
-    rowStatusSpansByIndex = built.statusSpansByIndex;
-    localeRefreshers.push(refreshAllRowTexts);
-    list.appendChild(built.list);
+    localeRefreshers.push(() => layerList?.retranslate());
+    list.appendChild(layerList.element);
 
-    const controls = document.createElement("wuik-toolbar");
-    controls.className = "background-preview__controls";
-    controls.append(playPauseButton, resetButton);
-
+    const controls = transport.element;
     // Backlog item 014: the overview/game-window toggle only makes sense
     // for a 2D stage — a 3D stage's `stack` hosts its own independent 3D
     // viewport with no bounding-box concept, so the control is not rendered
     // at all (never just disabled) rather than offering a choice that can
     // never do anything for that stage.
     if (!hasModelLayer) {
-      const viewModeGroup = document.createElement("wuik-radio-group");
-      viewModeGroup.setAttribute("value", viewMode);
-      viewModeGroup.setAttribute(
-        "label",
-        t("background.viewModeLabel", "View"),
+      const viewModeSelect = buildViewModeSelect(
+        viewMode,
+        (next) => {
+          if (next === viewMode) return;
+          viewMode = next;
+          showMovable();
+          void resolveLayersForCurrentTick().then(rebuildPlanAndDraw);
+        },
+        localeRefreshers,
       );
 
-      const overviewOption = document.createElement("wuik-radio-option");
-      overviewOption.setAttribute("value", "overview");
-      overviewOption.textContent = t("background.viewModeOverview", "Overview");
-
-      const gameWindowOption = document.createElement("wuik-radio-option");
-      gameWindowOption.setAttribute("value", "game-window");
-      gameWindowOption.textContent = t(
-        "background.viewModeGameWindow",
-        "Game window",
-      );
-
-      viewModeGroup.append(overviewOption, gameWindowOption);
-      viewModeGroup.addEventListener("wuik-change", (event) => {
-        const next = (event as CustomEvent<{ value: string }>).detail.value;
-        if (next !== "overview" && next !== "game-window") return;
-        if (next === viewMode) return;
-        viewMode = next;
-        void resolveLayersForCurrentTick().then(rebuildPlanAndDraw);
-      });
-      localeRefreshers.push(() => {
-        viewModeGroup.setAttribute(
-          "label",
-          t("background.viewModeLabel", "View"),
-        );
-        overviewOption.textContent = t(
-          "background.viewModeOverview",
-          "Overview",
-        );
-        gameWindowOption.textContent = t(
-          "background.viewModeGameWindow",
-          "Game window",
-        );
-      });
-
-      controls.appendChild(viewModeGroup);
+      controls.appendChild(viewModeSelect);
     }
 
-    list.appendChild(controls);
+    panel.appendChild(controls);
 
     canvas.hidden = false;
     // Canvas sizing (backlog item 013's overview-mode bounding box, or the
     // fixed window for a 3D stage or backlog item 014's "game window" mode)
-    // and the matching viewport re-fit both happen inside rebuildPlanAndDraw
-    // now, exactly the same way a playback tick triggers them.
+    // happens inside rebuildPlanAndDraw, exactly the same way a playback tick
+    // triggers it.
     rebuildPlanAndDraw();
   }
 
@@ -752,244 +844,4 @@ export function renderBackgroundPreview(
       // instead of leaving the screen stuck on "Decoding sprites…" forever.
       finish(null, []);
     });
-}
-
-/**
- * The controls of a model-only stage: play and reset the animations, and the
- * same overview / game window choice as a 2D stage (item 014), the game window
- * being what the game's camera shows at the round start.
- */
-function buildModelControls(
-  control: ModelPreviewControl | undefined,
-  localeRefreshers: Array<() => void>,
-): HTMLElement {
-  let playing = false;
-  const controls = document.createElement("wuik-toolbar");
-  controls.className = "background-preview__controls";
-
-  const playPause = document.createElement("wuik-button");
-  playPause.setAttribute("variant", "secondary");
-  const playPauseLabel = () =>
-    playing ? t("background.pause", "Pause") : t("background.play", "Play");
-  playPause.textContent = playPauseLabel();
-  playPause.addEventListener("click", () => {
-    playing = !playing;
-    playPause.textContent = playPauseLabel();
-    control?.setPlaying(playing);
-  });
-
-  const reset = document.createElement("wuik-button");
-  reset.setAttribute("variant", "secondary");
-  reset.textContent = t("background.reset", "Reset");
-  reset.addEventListener("click", () => control?.reset());
-
-  const group = document.createElement("wuik-radio-group");
-  group.setAttribute("value", "game-window");
-  group.setAttribute("label", t("background.viewModeLabel", "View"));
-  const overview = document.createElement("wuik-radio-option");
-  overview.setAttribute("value", "overview");
-  overview.textContent = t("background.viewModeOverview", "Overview");
-  const gameWindow = document.createElement("wuik-radio-option");
-  gameWindow.setAttribute("value", "game-window");
-  gameWindow.textContent = t("background.viewModeGameWindow", "Game window");
-  group.append(overview, gameWindow);
-  group.addEventListener("wuik-change", (event) => {
-    const next = (event as CustomEvent<{ value: string }>).detail.value;
-    if (next === "overview" || next === "game-window") {
-      control?.setViewMode(next);
-    }
-  });
-
-  localeRefreshers.push(() => {
-    playPause.textContent = playPauseLabel();
-    reset.textContent = t("background.reset", "Reset");
-    group.setAttribute("label", t("background.viewModeLabel", "View"));
-    overview.textContent = t("background.viewModeOverview", "Overview");
-    gameWindow.textContent = t("background.viewModeGameWindow", "Game window");
-  });
-
-  controls.append(playPause, reset, group);
-  return controls;
-}
-
-function buildList(
-  elements: readonly BGElement[],
-  statusLabelOf: (index: number) => string,
-  onSelect: (index: number) => void,
-): {
-  list: HTMLElement;
-  mainSpansByIndex: Map<number, HTMLElement>;
-  statusSpansByIndex: Map<number, HTMLElement>;
-} {
-  const list = document.createElement("div");
-  list.className = "background-preview__rows";
-  const mainSpansByIndex = new Map<number, HTMLElement>();
-  const statusSpansByIndex = new Map<number, HTMLElement>();
-
-  elements.forEach((element, index) => {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "background-preview__row";
-    row.dataset.elementIndex = String(index);
-
-    const mainSpan = document.createElement("span");
-    mainSpan.className = "background-preview__row-main";
-    mainSpan.textContent = rowSummaryText(element);
-    row.appendChild(mainSpan);
-    mainSpansByIndex.set(index, mainSpan);
-
-    const statusLabel = statusLabelOf(index);
-    const statusSpan = document.createElement("span");
-    statusSpan.className = "background-preview__row-status";
-    statusSpan.textContent = statusLabel ? ` · ${statusLabel}` : "";
-    row.appendChild(statusSpan);
-    statusSpansByIndex.set(index, statusSpan);
-
-    row.addEventListener("click", () => onSelect(index));
-    list.appendChild(row);
-  });
-
-  return { list, mainSpansByIndex, statusSpansByIndex };
-}
-
-function rowSummaryText(element: BGElement): string {
-  return t(
-    "background.rowSummary",
-    "{{name}} · {{type}} · layer {{layerNo}} · ({{startX}}, {{startY}})",
-    {
-      name: element.name || t("background.unnamed", "(unnamed)"),
-      type: element.type,
-      layerNo: String(element.layerNo),
-      startX: String(element.startX),
-      startY: String(element.startY),
-    },
-  );
-}
-
-function highlightRow(list: HTMLElement, selectedIndex: number): void {
-  for (const row of list.querySelectorAll<HTMLElement>(
-    ".background-preview__row",
-  )) {
-    if (Number(row.dataset.elementIndex) === selectedIndex) {
-      row.setAttribute("aria-current", "true");
-    } else {
-      row.removeAttribute("aria-current");
-    }
-  }
-}
-
-/**
- * Calls a `<wuik-viewport>` element's `resetToFit()` if it's actually the
- * real, registered custom element — a plain jsdom `HTMLElement` (this
- * project's test environment never registers `@openkakutou/web-ui-kit`'s
- * custom elements) has no such method, so this is a silent no-op there;
- * the real behavior is verified by a real-browser runtime pass instead.
- */
-function resetViewportToFit(viewport: HTMLElement): void {
-  (viewport as unknown as { resetToFit?: () => void }).resetToFit?.();
-}
-
-/**
- * With a 3D model behind the canvas, a blend has nothing of its own to read
- * (the model is another element, composited by the page), so the layer is
- * drawn source-over; its mask is kept.
- * shortcut: a blended layer over a 3D stage is drawn plain; upgrade when a
- * real 3D stage has one.
- */
-function withoutBlendOver3dLayer(
-  command: Extract<DrawCommand, { kind: "sprite" }>,
-  hasModelLayer: boolean,
-): Extract<DrawCommand, { kind: "sprite" }> {
-  if (!hasModelLayer) return command;
-  return {
-    ...command,
-    blend: { ...DEFAULT_BLEND, masked: command.blend.masked },
-  };
-}
-
-/**
- * Draws every command in `plan` onto `canvas`, in order (back to front —
- * `plan` is already sorted by `buildDrawPlan`), then outlines the selected
- * element's bounds on top, if any. `getContext("2d")` returning `null` (a
- * real, if rare, browser condition, and this project's jsdom environment
- * under some configurations) degrades to doing nothing rather than
- * throwing.
- */
-export function defaultDrawComposition(
-  canvas: HTMLCanvasElement,
-  plan: DrawCommand[],
-  selectedElementIndex: number | null,
-  hasModelLayer = false,
-): void {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  if (hasModelLayer) {
-    // Backlog item 006: a 3D model layer is composited behind this canvas
-    // — stay transparent instead of painting the usual opaque surface
-    // fill, so it (or its own placeholder/error banner) shows through
-    // wherever no 2D sprite covers a pixel.
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-  } else {
-    const surfaceColor =
-      getComputedStyle(canvas)
-        .getPropertyValue("--wuik-color-surface")
-        .trim() || "#e5e5e5";
-    ctx.fillStyle = surfaceColor;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
-
-  for (const command of plan) {
-    if (command.kind === "sprite") {
-      drawBlendedSprite(ctx, withoutBlendOver3dLayer(command, hasModelLayer));
-    } else {
-      drawPlaceholder(ctx, command);
-    }
-  }
-
-  const selected = plan.find((c) => c.elementIndex === selectedElementIndex);
-  if (selected) drawSelectionOutline(ctx, selected);
-}
-
-function drawPlaceholder(
-  ctx: CanvasRenderingContext2D,
-  command: Extract<DrawCommand, { kind: "placeholder" }>,
-): void {
-  const danger =
-    getComputedStyle(ctx.canvas)
-      .getPropertyValue("--wuik-color-error")
-      .trim() || "#c0392b";
-  ctx.save();
-  ctx.strokeStyle = danger;
-  ctx.setLineDash([4, 3]);
-  ctx.lineWidth = 1;
-  ctx.strokeRect(command.x, command.y, command.width, command.height);
-  ctx.beginPath();
-  ctx.moveTo(command.x, command.y);
-  ctx.lineTo(command.x + command.width, command.y + command.height);
-  ctx.moveTo(command.x + command.width, command.y);
-  ctx.lineTo(command.x, command.y + command.height);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawSelectionOutline(
-  ctx: CanvasRenderingContext2D,
-  command: DrawCommand,
-): void {
-  const accent =
-    getComputedStyle(ctx.canvas)
-      .getPropertyValue("--wuik-color-primary")
-      .trim() || "#2d7dd2";
-  ctx.save();
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 2;
-  ctx.setLineDash([]);
-  ctx.strokeRect(
-    command.x - 1,
-    command.y - 1,
-    command.width + 2,
-    command.height + 2,
-  );
-  ctx.restore();
 }

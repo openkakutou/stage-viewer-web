@@ -343,7 +343,7 @@ export function renderModelPreview(
     if (!camera) return;
     const bgCamera =
       viewMode === "game-window"
-        ? gameWindowCamera(loadedStage.bgDef, panX)
+        ? gameWindowCamera(loadedStage, panX)
         : overviewCamera(loadedStage, panX);
     const matrix = stageCameraMatrix(view, stageCameraOf(bgCamera));
     camera.projectionMatrix.fromArray(matrix);

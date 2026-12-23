@@ -1,28 +1,16 @@
-// DOM component for backlog item 002 (stage folder input): folder
-// selection is the only input path (a native `<input webkitdirectory>`
-// picker plus a drag-and-drop zone), not a single-file picker — see
-// this backlog item's own Notes for why. Every interactive control is a
-// real native element (file input, radio inputs, buttons) rather than a
-// custom `role="button"` div, so keyboard operability comes for free from
-// the browser. Mirrors `lifebar-viewer-web`'s own
-// `lifebar-folder-input-view.ts` shape, with a stricter status/error set:
-// this app hard-errors, by name, when the referenced sprite sheet can't be
-// resolved, rather than the sibling's silent-if-unresolved sprite step —
-// see .vibe/decisions/001-sprite-sheet-resolved-by-basename-with-case-insensitive-fallback.md.
+// The stage folder input: a `<wuik-file-drop-zone directory>` takes the
+// folder (picker and drag-and-drop), a `<wuik-radio-group>` asks which `.def`
+// is the stage when a folder holds several, and a failed load puts the zone in
+// its error state. This app hard-errors, by name, when the referenced sprite
+// sheet can't be resolved -- see
+// .vibe/decisions/001-sprite-sheet-resolved-by-basename-with-case-insensitive-fallback.md.
 //
-// Backlog item 008 (i18n): the currently-displayed status/error text is
-// kept as a small unformatted `StatusDescriptor`, not a pre-formatted
-// string, so a live locale change (see .vibe/decisions/006) can re-format
-// and redisplay it in the new language without re-running the load/parse
-// that produced it — same approach `lifebar-viewer-web` uses for its own
-// long-lived folder-input status text.
+// The currently-displayed status/error text is kept as a small unformatted
+// `StatusDescriptor`, so a live locale change (see .vibe/decisions/006) can
+// re-format it without re-running the load that produced it.
+import type { WuikFileDropZoneElement } from "@openkakutou/web-ui-kit";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { GatheredFile } from "./folder-entries.ts";
-import {
-  type DataTransferItemLike,
-  filesFromDataTransferItems,
-  filesFromWebkitDirectoryFiles,
-} from "./folder-entries.ts";
 import {
   type StageFolderInputOptions,
   type StageFolderInputResult,
@@ -30,18 +18,15 @@ import {
   loadStageFromFolderFiles,
 } from "./stage-file-input.ts";
 
+/** What a successful folder load hands over: the stage, its files and its resolved assets. */
+export type StageLoaded = Extract<
+  StageFolderInputResult,
+  { status: "success" }
+>;
+
 export interface StageFileInputViewOptions {
   /** Called once a folder's stage and its sprite sheet have both loaded successfully. */
-  onLoaded: (result: {
-    fileName: string;
-    relativePath: string;
-    stage: import("../wasm/types.ts").StageData;
-    defBytes: Uint8Array;
-    sffFileName: string;
-    sffRelativePath: string;
-    sffBytes: Uint8Array;
-    modelAssets: import("./model-assets.ts").ModelAssetsResolution;
-  }) => void;
+  onLoaded: (result: StageLoaded) => void;
   /** Forwarded to the read/parse/resolve layer; injectable for testing. */
   fileOptions?: StageFolderInputOptions;
   /** Shorthand for `fileOptions.bridgeOptions`; ignored if `fileOptions` is also given. */
@@ -61,7 +46,7 @@ type StatusDescriptor =
   | { kind: "readingFile"; fileName: string }
   | { kind: "success"; fileName: string; sffFileName: string }
   | { kind: "needsSelection"; count: number }
-  | { kind: "error"; result: ErrorResult; source: "picker" | "drop" };
+  | { kind: "error"; result: ErrorResult };
 
 function formatStatus(descriptor: StatusDescriptor): string {
   switch (descriptor.kind) {
@@ -89,25 +74,17 @@ function formatStatus(descriptor: StatusDescriptor): string {
         { count: String(descriptor.count) },
       );
     case "error":
-      return formatErrorMessage(descriptor.result, descriptor.source);
+      return formatErrorMessage(descriptor.result);
   }
 }
 
-function formatErrorMessage(
-  result: ErrorResult,
-  source: "picker" | "drop",
-): string {
+function formatErrorMessage(result: ErrorResult): string {
   switch (result.status) {
     case "no-files":
-      return source === "drop"
-        ? t(
-            "input.errorNoFilesDrop",
-            "Couldn't read anything from the dropped folder — your browser may not support folder drag-and-drop here. Try the folder picker button instead.",
-          )
-        : t(
-            "input.errorNoFilesPicker",
-            "This folder is empty — pick a folder that contains the stage's .def file.",
-          );
+      return t(
+        "input.errorNoFiles",
+        "This folder is empty — pick a folder that contains the stage's .def file.",
+      );
     case "no-candidate":
       return t(
         "input.errorNoCandidate",
@@ -188,30 +165,33 @@ export function renderStageFileInput(
   let phase: Phase = "idle";
   let currentStatus: StatusDescriptor = { kind: "none" };
   let isError = false;
-  let lastSource: "picker" | "drop" = "picker";
   let selectedIndex: number | null = null;
   let lastGatheredFiles: GatheredFile[] = [];
 
   const panel = document.createElement("div");
   panel.className = "stage-file-input";
 
-  const dropZone = document.createElement("div");
-  dropZone.className = "stage-file-input__dropzone";
-
-  const label = document.createElement("label");
+  const label = document.createElement("span");
   label.className = "stage-file-input__label";
-  label.htmlFor = "stage-folder-picker";
-
-  const picker = document.createElement("input");
-  picker.type = "file";
-  picker.id = "stage-folder-picker";
-  picker.setAttribute("webkitdirectory", "");
-  picker.multiple = true;
-
-  const hint = document.createElement("p");
+  const hint = document.createElement("span");
   hint.className = "stage-file-input__hint";
 
-  dropZone.append(label, picker, hint);
+  const dropZone = document.createElement(
+    "wuik-file-drop-zone",
+  ) as unknown as WuikFileDropZoneElement;
+  dropZone.className = "stage-file-input__dropzone";
+  dropZone.setAttribute("directory", "");
+  dropZone.append(label, hint);
+  dropZone.addEventListener("wuik-files-selected", (event) => {
+    const detail = (event as CustomEvent<{ files: File[]; paths?: string[] }>)
+      .detail;
+    handleGathered(
+      detail.files.map((file, index) => ({
+        file,
+        relativePath: detail.paths?.[index] ?? file.name,
+      })),
+    );
+  });
 
   const selectionContainer = document.createElement("div");
   selectionContainer.className = "stage-file-input__selection";
@@ -224,10 +204,8 @@ export function renderStageFileInput(
 
   // Two persistent children, never rebuilt: the spinner is decorative (no
   // `label` — this container's own `role="status"` is the sole accessible
-  // name, a second one would double-announce) and only ever has `.hidden`
-  // toggled; the `span` is the only part `render()` overwrites. Replacing
-  // `status.textContent` wholesale, as before, would wipe the spinner out
-  // on every re-render.
+  // name) and only ever has `.hidden` toggled; the `span` is the only part
+  // `render()` overwrites.
   const statusSpinner = document.createElement("wuik-spinner");
   statusSpinner.setAttribute("size", "sm");
   statusSpinner.className = "stage-file-input__status-spinner";
@@ -235,8 +213,8 @@ export function renderStageFileInput(
   const statusText = document.createElement("span");
   status.append(statusSpinner, statusText);
 
-  const resetButton = document.createElement("button");
-  resetButton.type = "button";
+  const resetButton = document.createElement("wuik-button");
+  resetButton.setAttribute("variant", "ghost");
   resetButton.className = "stage-file-input__reset";
   resetButton.dataset.action = "reset";
   resetButton.hidden = true;
@@ -247,9 +225,8 @@ export function renderStageFileInput(
   // Elements created by `renderSelection`, kept for a live locale change to
   // update their text in place without rebuilding the list itself (which
   // would drop the user's in-progress radio selection).
-  let selectionPrompt: HTMLElement | null = null;
   let selectionGroup: HTMLElement | null = null;
-  let selectionConfirmButton: HTMLButtonElement | null = null;
+  let selectionConfirmButton: HTMLElement | null = null;
 
   function renderStaticTexts(): void {
     label.textContent = t(
@@ -264,14 +241,9 @@ export function renderStageFileInput(
       "input.resetButton",
       "Choose a different folder",
     );
-    selectionPrompt?.replaceChildren(
-      document.createTextNode(
-        t("input.selectionPrompt", "Which file is the stage?"),
-      ),
-    );
     selectionGroup?.setAttribute(
-      "aria-label",
-      t("input.candidateGroupLabel", "Candidate stage files"),
+      "label",
+      t("input.selectionPrompt", "Which file is the stage?"),
     );
     if (selectionConfirmButton) {
       selectionConfirmButton.textContent = t(
@@ -282,7 +254,17 @@ export function renderStageFileInput(
   }
 
   function render(): void {
-    picker.disabled = phase === "loading";
+    dropZone.toggleAttribute("disabled", phase === "loading");
+    // The zone shows the error look, not its accepted one, for a folder the
+    // app could not load; the detail stays in the status line.
+    if (isError) {
+      dropZone.setAttribute(
+        "error",
+        t("input.errorShort", "This folder could not be loaded."),
+      );
+    } else {
+      dropZone.removeAttribute("error");
+    }
     dropZone.classList.toggle(
       "stage-file-input__dropzone--loading",
       phase === "loading",
@@ -294,65 +276,54 @@ export function renderStageFileInput(
     selectionContainer.hidden = phase !== "needs-selection";
   }
 
+  function clearSelection(): void {
+    selectedIndex = null;
+    selectionContainer.replaceChildren();
+    selectionGroup = null;
+    selectionConfirmButton = null;
+  }
+
   function resetToIdle(): void {
     phase = "idle";
     currentStatus = { kind: "none" };
     isError = false;
-    selectedIndex = null;
-    picker.value = "";
-    selectionContainer.replaceChildren();
-    selectionPrompt = null;
-    selectionGroup = null;
-    selectionConfirmButton = null;
+    clearSelection();
+    dropZone.reset();
     render();
+    dropZone.focus();
   }
 
   function renderSelection(candidates: GatheredFile[]): void {
-    selectionContainer.replaceChildren();
-    selectedIndex = null;
+    clearSelection();
 
-    const prompt = document.createElement("p");
-    prompt.textContent = t("input.selectionPrompt", "Which file is the stage?");
-    selectionPrompt = prompt;
-
-    const group = document.createElement("div");
-    group.setAttribute("role", "radiogroup");
+    const group = document.createElement("wuik-radio-group");
     group.setAttribute(
-      "aria-label",
-      t("input.candidateGroupLabel", "Candidate stage files"),
+      "label",
+      t("input.selectionPrompt", "Which file is the stage?"),
     );
     selectionGroup = group;
 
-    const confirmButton = document.createElement("button");
-    confirmButton.type = "button";
+    const confirmButton = document.createElement("wuik-button");
     confirmButton.dataset.action = "confirm-selection";
     confirmButton.textContent = t(
       "input.confirmSelection",
       "Load selected file",
     );
-    confirmButton.disabled = true;
+    confirmButton.toggleAttribute("disabled", true);
     selectionConfirmButton = confirmButton;
 
     candidates.forEach((candidate, index) => {
-      const optionLabel = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "radio";
-      input.name = "stage-candidate";
-      input.value = String(index);
-      // A jsdom quirk: `.click()` on a radio reliably toggles `.checked`
-      // but doesn't reliably synthesize a "change" event under this
-      // project's pinned jsdom — read the selection from "click" instead,
-      // the same workaround `character-viewer-web`'s animation player and
-      // `lifebar-viewer-web`'s folder input use.
-      input.addEventListener("click", () => {
-        selectedIndex = index;
-        confirmButton.disabled = false;
-      });
-      optionLabel.append(
-        input,
-        document.createTextNode(` ${candidate.relativePath}`),
+      const option = document.createElement("wuik-radio-option");
+      option.setAttribute("value", String(index));
+      option.textContent = candidate.relativePath;
+      group.appendChild(option);
+    });
+
+    group.addEventListener("wuik-change", (event) => {
+      selectedIndex = Number(
+        (event as CustomEvent<{ value: string }>).detail.value,
       );
-      group.appendChild(optionLabel);
+      confirmButton.toggleAttribute("disabled", false);
     });
 
     confirmButton.addEventListener("click", () => {
@@ -367,7 +338,7 @@ export function renderStageFileInput(
       );
     });
 
-    selectionContainer.append(prompt, group, confirmButton);
+    selectionContainer.append(group, confirmButton);
   }
 
   async function finishLoading(
@@ -402,55 +373,21 @@ export function renderStageFileInput(
 
     phase = "done";
     isError = true;
-    currentStatus = { kind: "error", result, source: lastSource };
+    currentStatus = { kind: "error", result };
     render();
   }
 
-  function handleGathered(
-    files: GatheredFile[],
-    source: "picker" | "drop",
-  ): void {
-    lastSource = source;
+  function handleGathered(files: GatheredFile[]): void {
     lastGatheredFiles = files;
     phase = "loading";
     currentStatus = { kind: "reading" };
     isError = false;
-    selectionContainer.replaceChildren();
-    selectionPrompt = null;
-    selectionGroup = null;
-    selectionConfirmButton = null;
+    clearSelection();
     render();
     void finishLoading(loadStageFromFolderFiles(files, fileOptions));
   }
 
-  picker.addEventListener("change", () => {
-    const files = picker.files ? Array.from(picker.files) : [];
-    handleGathered(filesFromWebkitDirectoryFiles(files), "picker");
-  });
-
   resetButton.addEventListener("click", resetToIdle);
-
-  dropZone.addEventListener("dragenter", (event) => {
-    event.preventDefault();
-    dropZone.classList.add("stage-file-input__dropzone--dragging");
-  });
-  dropZone.addEventListener("dragover", (event) => {
-    event.preventDefault();
-  });
-  dropZone.addEventListener("dragleave", () => {
-    dropZone.classList.remove("stage-file-input__dropzone--dragging");
-  });
-  dropZone.addEventListener("drop", (event) => {
-    event.preventDefault();
-    dropZone.classList.remove("stage-file-input__dropzone--dragging");
-    const dataTransfer = (event as DragEvent).dataTransfer as {
-      items?: ArrayLike<DataTransferItemLike>;
-    } | null;
-    const items = dataTransfer?.items ? Array.from(dataTransfer.items) : [];
-    void filesFromDataTransferItems(items).then((files) =>
-      handleGathered(files, "drop"),
-    );
-  });
 
   renderStaticTexts();
   render();

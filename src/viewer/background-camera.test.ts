@@ -32,17 +32,75 @@ describe("canvasFactor", () => {
 });
 
 describe("gameWindowCamera", () => {
-  it("starts at the origin at zoom 1, panned by panX", () => {
-    const bgDef = stageWith({}).bgDef;
-    expect(gameWindowCamera(bgDef, 0)).toEqual({ x: 0, y: 0, zoom: 1 });
-    expect(gameWindowCamera(bgDef, 12).x).toBe(12);
+  it("starts at the origin, panned by panX, at zoom 1 for a stage that does not zoom", () => {
+    const stage = stageWith({});
+    expect(gameWindowCamera(stage, 0)).toEqual({ x: 0, y: 0, zoom: 1 });
+    expect(gameWindowCamera(stage, 12).x).toBe(12);
   });
 
-  it("uses the stage's startzoom, and 1 for a degenerate one", () => {
-    expect(gameWindowCamera(stageWith({ startZoom: 0.83 }).bgDef, 0).zoom).toBe(
-      0.83,
+  // The zoom a match settles at with the fighters near the middle (Ikemen GO's
+  // camera.go ScaleBound: the start zoom, held between MinScale and zoomin
+  // once the stage zooms at all; MinScale = max(zoomout, min(zoomin,
+  // gameWidth / (gameWidth + width of the camera bounds in view pixels)))).
+  // The numbers are worked by hand from the real stages' own keys.
+
+  it("holds the start zoom to zoomin: Training (startzoom 1, zoomin 0.8) plays at 0.8", () => {
+    const training = stageWith(
+      { startZoom: 1, zoomIn: 0.8, zoomOut: 0.5, localCoordWidth: 1280 },
+      { left: -1420, right: 1420, high: -1400, low: 0 },
     );
-    expect(gameWindowCamera(stageWith({ startZoom: 0 }).bgDef, 0).zoom).toBe(1);
+
+    // MinScale = max(0.5, min(0.8, 320 / (320 + 2840 / 4))) = 0.5; min(0.8, 1) = 0.8.
+    expect(gameWindowCamera(training, 0).zoom).toBe(0.8);
+  });
+
+  it("does not let the zoom fall under what the narrow camera bounds allow: EXShadowPokemonGym", () => {
+    const gym = stageWith(
+      { startZoom: undefined, zoomIn: 0.8, zoomOut: 0.66 },
+      { left: -56, right: 56, high: -148, low: 0 },
+    );
+
+    // MinScale = max(0.66, min(0.8, 320 / 432 = 0.7407)) = 0.7407; the zoom is
+    // max(0.7407, min(0.8, 1)) = 0.8.
+    expect(gameWindowCamera(gym, 0).zoom).toBe(0.8);
+  });
+
+  it("starts below zoomin when the stage says so: startzoom 0.6 with zoomin 0.8 stays 0.6", () => {
+    const stage = stageWith(
+      { startZoom: 0.6, zoomIn: 0.8, zoomOut: 0.5 },
+      { left: -1000, right: 1000, high: -100, low: 0 },
+    );
+
+    expect(gameWindowCamera(stage, 0).zoom).toBe(0.6);
+  });
+
+  it("lifts the zoom to MinScale when the start zoom is under it: zoomin = zoomout = 0.84", () => {
+    const stage = stageWith(
+      { startZoom: 0.5, zoomIn: 0.84, zoomOut: 0.84 },
+      { left: -100, right: 100, high: -10, low: 0 },
+    );
+
+    // MinScale = max(0.84, min(0.84, 320 / 520)) = 0.84.
+    expect(gameWindowCamera(stage, 0).zoom).toBe(0.84);
+  });
+
+  it("ignores a start zoom when nothing zooms: a match plays a stage with zoomin and zoomout at 1 at zoom 1", () => {
+    expect(gameWindowCamera(stageWith({ startZoom: 0.83 }), 0).zoom).toBe(1);
+  });
+
+  it("takes a degenerate start zoom as 1", () => {
+    const stage = stageWith({ startZoom: 0, zoomIn: 0.8, zoomOut: 0.5 });
+
+    expect(gameWindowCamera(stage, 0).zoom).toBe(0.8);
+  });
+
+  it("zooms with autozoom, which makes zoomout 5/8, and starts at 1 where zoomin stays 1", () => {
+    const stage = stageWith(
+      { autoZoom: true },
+      { left: -1000, right: 1000, high: -100, low: 0 },
+    );
+
+    expect(gameWindowCamera(stage, 0).zoom).toBe(1);
   });
 });
 
