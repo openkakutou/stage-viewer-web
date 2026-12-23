@@ -1072,7 +1072,8 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       setPlaying: vi.fn(),
       step: vi.fn(),
       reset: vi.fn(),
-      setViewMode: vi.fn(),
+      setCamera: vi.fn(),
+      setVisible: vi.fn(),
     };
 
     renderBackgroundPreview(
@@ -1148,7 +1149,8 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       setPlaying: vi.fn(),
       step: vi.fn(),
       reset: vi.fn(),
-      setViewMode: vi.fn(),
+      setCamera: vi.fn(),
+      setVisible: vi.fn(),
     };
     const renderModelPreview = vi.fn().mockReturnValue(control);
 
@@ -1723,15 +1725,14 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     ]);
   });
 
-  it("does not render the toggle for a 3D (hasModelLayer) stage, always using the fixed window", async () => {
+  it("offers the view toggle for a 3D stage too, its 2D layers in the game's 320 by 240 view", async () => {
     const root = document.createElement("div");
     const stage = stageWithBounds([element({ startX: 5000, startY: 5000 })]);
-    const renderModelPreview = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
       loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
       resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
-      renderModelPreview,
+      renderModelPreview: vi.fn(),
       modelAssets: {
         status: "success",
         modelBytes: new Uint8Array([1]),
@@ -1746,7 +1747,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
       );
     });
 
-    expect(root.querySelector("wuik-select")).toBeNull();
+    expect(root.querySelector("wuik-select")).not.toBeNull();
     const canvas = root.querySelector<HTMLCanvasElement>("canvas");
     expect(canvas?.width).toBe(320);
     expect(canvas?.height).toBe(240);
@@ -2326,32 +2327,245 @@ describe("renderBackgroundPreview — the camera, the playback buttons and the l
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(drawStage).not.toHaveBeenCalled();
   });
+});
 
-  it("offers no camera control for a 3D stage, whose model has a camera of its own", async () => {
+describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () => {
+  const bounds = { left: -100, right: 300, high: -60, low: 20 };
+  const successModel: ModelAssetsResolution = {
+    status: "success",
+    modelBytes: new Uint8Array([1]),
+    modelFileName: "stage.glb",
+    environmentBytes: null,
+    environmentFileName: null,
+  };
+
+  function fakeControl() {
+    return {
+      setPlaying: vi.fn(),
+      step: vi.fn(),
+      reset: vi.fn(),
+      setCamera: vi.fn(),
+      setVisible: vi.fn(),
+    };
+  }
+
+  /** A model stage with `layerCount` 2D layers, a camera that zooms between 0.5 and 1, and the module's fake. */
+  async function renderModelStage(layerCount: number) {
     const root = document.createElement("div");
-    const stage = stageWith([element()]);
+    const stage = stageWith(
+      layerCount === 0
+        ? []
+        : Array.from({ length: layerCount }, (_, i) =>
+            element({ name: `layer${i}` }),
+          ),
+    );
+    stage.cameraBounds = bounds;
+    stage.bgDef.zoomOut = 0.5;
+    stage.bgDef.zoomIn = 1;
+    stage.bgDef.tension = 50;
+    const control = fakeControl();
+    const drawComposition = vi.fn();
     renderBackgroundPreview(root, stage, new Uint8Array(), {
       loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
-      renderModelPreview: vi.fn(),
-      modelAssets: {
-        status: "success",
-        modelBytes: new Uint8Array([1]),
-        modelFileName: "stage.glb",
-        environmentBytes: null,
-        environmentFileName: null,
-      },
+      resolveSpritePixels: stubResolveSpritePixels(
+        Array.from(
+          { length: layerCount },
+          () => onePixelResult[0],
+        ) as SpritePixelResult[],
+      ),
+      drawComposition,
+      renderModelPreview: vi.fn().mockReturnValue(control),
+      modelAssets: successModel,
     });
+    if (layerCount > 0) {
+      await vi.waitFor(() => {
+        expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
+          false,
+        );
+      });
+    }
+    return { root, control, drawComposition };
+  }
+
+  const rows = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll(".background-preview__item"));
+  const rowButtons = (root: HTMLElement, index: number) =>
+    Array.from(
+      rows(root)[index]?.querySelectorAll("wuik-button") ?? [],
+    ) as HTMLElement[];
+  const lastCameraOf = (control: ReturnType<typeof fakeControl>) =>
+    control.setCamera.mock.calls.at(-1)?.[0];
+  const key = (target: HTMLElement, name: string) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key: name, bubbles: true }),
+    );
+
+  it("moves the model's camera and the 2D layers' camera together with an arrow key, inside the bounds", async () => {
+    const { root, control } = await renderModelStage(1);
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    expect(stack.tabIndex).toBe(0);
+    drawStage.mockClear();
+
+    key(stack, "ArrowRight");
+
+    expect(lastCameraOf(control)).toEqual({ x: 8, y: 0, zoom: 1 });
     await vi.waitFor(() => {
-      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
-        false,
-      );
+      expect(drawStage.mock.calls.at(-1)?.[2]).toEqual({ x: 8, y: 0, zoom: 1 });
+    });
+    for (let i = 0; i < 80; i++) key(stack, "ArrowRight");
+    // zoom 1 with zoomout 0.5 reaches 160 beyond boundright (camera.go XBound).
+    expect(lastCameraOf(control).x).toBe(460);
+  });
+
+  it("moves the camera of a model-only stage with the keys and a drag, and steps and resets its model", async () => {
+    const { root, control } = await renderModelStage(0);
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    expect(stack.tabIndex).toBe(0);
+
+    key(stack, "ArrowDown");
+    expect(lastCameraOf(control)).toEqual({ x: 0, y: 8, zoom: 1 });
+    stack.getBoundingClientRect = () => ({ width: 640 }) as DOMRect;
+    stack.dispatchEvent(
+      new MouseEvent("pointerdown", { clientX: 300, clientY: 200 }),
+    );
+    stack.dispatchEvent(
+      new MouseEvent("pointermove", { clientX: 260, clientY: 200 }),
+    );
+    expect(lastCameraOf(control)).toEqual({ x: 20, y: 8, zoom: 1 });
+
+    const button = (label: string) =>
+      Array.from(root.querySelectorAll("wuik-button")).find(
+        (b) => b.textContent === label,
+      ) as HTMLElement;
+    button("Step").click();
+    expect(control.step).toHaveBeenCalledTimes(1);
+    button("Reset").click();
+    expect(control.reset).toHaveBeenCalledTimes(1);
+    expect(lastCameraOf(control)).toEqual({ x: 0, y: 0, zoom: 1 });
+  });
+
+  it("lists the model first, then the 2D layers, each with Hide and Show alone", async () => {
+    const { root } = await renderModelStage(2);
+
+    expect(rows(root)).toHaveLength(3);
+    expect(rows(root)[0]?.textContent).toContain("3D model");
+    expect(rows(root)[1]?.textContent).toContain("layer0");
+    expect(rowButtons(root, 0).map((b) => b.textContent)).toEqual([
+      "Hide",
+      "Show alone",
+    ]);
+  });
+
+  it("hides the model alone, and shows it again", async () => {
+    const { root, control, drawComposition } = await renderModelStage(1);
+    drawComposition.mockClear();
+
+    rowButtons(root, 0)[0]?.click();
+
+    expect(control.setVisible).toHaveBeenLastCalledWith(false);
+    // The 2D layer is still drawn.
+    expect(drawComposition.mock.calls.at(-1)?.[1]).toHaveLength(1);
+    rowButtons(root, 0)[0]?.click();
+    expect(control.setVisible).toHaveBeenLastCalledWith(true);
+  });
+
+  it("shows a 2D layer alone by hiding the model, and the model alone by hiding every 2D layer", async () => {
+    const { root, control, drawComposition } = await renderModelStage(2);
+
+    rowButtons(root, 1)[1]?.click(); // layer0 alone
+    expect(control.setVisible).toHaveBeenLastCalledWith(false);
+    expect(drawComposition.mock.calls.at(-1)?.[1]).toHaveLength(1);
+
+    rowButtons(root, 0)[1]?.click(); // the model alone
+    expect(control.setVisible).toHaveBeenLastCalledWith(true);
+    expect(drawComposition.mock.calls.at(-1)?.[1]).toHaveLength(0);
+  });
+
+  it("lists the model alone for a model-only stage, and hides it", async () => {
+    const { root, control } = await renderModelStage(0);
+
+    expect(rows(root)).toHaveLength(1);
+    rowButtons(root, 0)[0]?.click();
+
+    expect(control.setVisible).toHaveBeenLastCalledWith(false);
+  });
+
+  it("has a fighters' distance slider that zooms the model and the layers out, from close to far", async () => {
+    const { root, control } = await renderModelStage(1);
+    const slider = root.querySelector("wuik-slider") as HTMLElement;
+    expect(slider).not.toBeNull();
+    expect(root.textContent).toContain("Close");
+    expect(root.textContent).toContain("Far");
+    drawStage.mockClear();
+
+    // The far end is 540 (320 / 0.5 - 100): the middle is 270, 320 / (270 + 100).
+    slider.dispatchEvent(
+      new CustomEvent("wuik-input", { detail: { value: 50 } }),
+    );
+    expect(lastCameraOf(control).zoom).toBeCloseTo(320 / 370, 10);
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[2].zoom).toBeCloseTo(320 / 370, 10);
+    });
+    slider.dispatchEvent(
+      new CustomEvent("wuik-input", { detail: { value: 100 } }),
+    );
+    expect(lastCameraOf(control).zoom).toBe(0.5);
+  });
+
+  it("puts the slider and the zoom back at the round start with Reset", async () => {
+    const { root, control } = await renderModelStage(0);
+    const slider = root.querySelector("wuik-slider") as HTMLElement;
+    slider.dispatchEvent(
+      new CustomEvent("wuik-input", { detail: { value: 100 } }),
+    );
+    expect(lastCameraOf(control).zoom).toBe(0.5);
+
+    (
+      Array.from(root.querySelectorAll("wuik-button")).find(
+        (b) => b.textContent === "Reset",
+      ) as HTMLElement
+    ).click();
+
+    expect(lastCameraOf(control).zoom).toBe(1);
+    // The round start is the fighters 140 apart: 140 / 540 of the way, 26%.
+    expect(slider.getAttribute("value")).toBe("26");
+  });
+
+  it("has no distance slider for a stage that does not zoom", async () => {
+    const root = document.createElement("div");
+    renderBackgroundPreview(root, stageWith([]), new Uint8Array(), {
+      renderModelPreview: vi.fn().mockReturnValue(fakeControl()),
+      modelAssets: successModel,
     });
 
-    expect(
-      root
-        .querySelector(".background-preview__stack")
-        ?.hasAttribute("tabindex"),
-    ).toBe(false);
+    expect(root.querySelector("wuik-slider")).toBeNull();
+  });
+
+  it("hides the slider and does not move the camera in the overview", async () => {
+    const { root, control } = await renderModelStage(0);
+    const stack = root.querySelector(
+      ".background-preview__stack",
+    ) as HTMLElement;
+    const select = root.querySelector("wuik-select") as HTMLElement;
+    const distance = root.querySelector(
+      ".background-preview__distance",
+    ) as HTMLElement;
+    expect(distance.hidden).toBe(false);
+
+    select.dispatchEvent(
+      new CustomEvent("wuik-change", { detail: { value: "overview" } }),
+    );
+    control.setCamera.mockClear();
+    key(stack, "ArrowRight");
+
+    expect(distance.hidden).toBe(true);
+    expect(control.setCamera).not.toHaveBeenCalled();
+    expect(stack.classList.contains("background-preview__stack--movable")).toBe(
+      false,
+    );
   });
 });

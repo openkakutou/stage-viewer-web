@@ -108,6 +108,10 @@ export interface BGdef {
   overdrawLow?: number;
   cutHigh?: number;
   cutLow?: number | null;
+  /** `[Camera]` keys the module gives with Ikemen GO's defaults applied (stage v0.34.0): `tension` 50 when absent; `verticalFollow` and `boundHighZoomDelta` are `null` when absent (Ikemen GO's 0.2, and 0 or, with autozoom, 1). */
+  tension?: number;
+  verticalFollow?: number | null;
+  boundHighZoomDelta?: number | null;
 }
 
 /** One displayed frame within a `BGAnimation`: which sprite to show and how long (in ticks) to hold it. */

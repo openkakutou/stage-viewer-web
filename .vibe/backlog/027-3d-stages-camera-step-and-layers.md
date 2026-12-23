@@ -8,12 +8,12 @@ Left by item 018: on a 3D stage the camera cannot be moved, there is no Step but
 🔒 MUST: MUGEN 1.0/1.1 and Ikemen GO, verified against Ikemen GO (roadmap decision 038).
 
 ## Done so far
-Stage library v0.34.0; camera of a 3D stage (drag, arrows, bounds); Step on a 3D stage's animations.
+Stage library v0.34.0; camera of a 3D stage (drag, arrows, bounds), one camera for the model and the 2D layers; Step on a 3D stage's animations; the model as a row of the Layers list (hide, show alone); the zoom of a match by the fighters' distance for both kinds, with `autozoom`'s height term and the zoom-dependent bounds (camera.go, cited by line, tested on hand-worked numbers); the overview fixed for both kinds (`.ux/decisions/003`); a Playwright spec of keys, Step, zoom and layers on cvs2london; the layer rows and Details walked with the keyboard.
 
 ## Left
-Hiding and isolating the model with the 2D layers; the zoom out of a match when the fighters go apart and `autozoom`'s height term; the comparison of cvs2london with the game's frame at tick 200; the keyboard walk of the layer rows and Details; item 020's timeline.
+The comparison of cvs2london with the game's frame at tick 200 (run 3); item 020's timeline (run 4). Not modelled, by design (`match-zoom.ts`): the camera's motion between steady states (zoom speeds, zoomindelay, vertical follow).
 
 ## Acceptance Criteria
 - [x] The camera of a 3D stage moves inside the stage's bounds (drag, arrow keys, up and down too), and its animation goes tick by tick (Step, with Play, Pause and Reset), checked on `cvs2london` and `cvs2aomori` in a real browser
 - [ ] cvs2london at tick 200 matches the game's frame
-- [ ] Every control is reached and used with the keyboard alone
+- [x] Every control is reached and used with the keyboard alone (`tests/visual/model-camera.spec.ts`)

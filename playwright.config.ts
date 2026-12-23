@@ -15,8 +15,9 @@ export default defineConfig({
     // becoming visible under CPU contention (a `toBeVisible()` with nothing
     // decode-dependent gating it) even though a rerun with no other change
     // passed comfortably in under 2s — a real margin problem, not a wrong
-    // assertion.
-    expect: { timeout: 15_000 },
+    // assertion. Raised from 15 s to 30 s when the 3D specs of backlog item 027
+    // ran beside the 2D one on a loaded machine: reading Dengeki_Subway took 17 s.
+    expect: { timeout: 30_000 },
   }),
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {

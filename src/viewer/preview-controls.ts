@@ -2,9 +2,9 @@
 // choice between the game window and the overview. Builds the DOM and
 // reports what the user asked for; the preview owns what each does.
 import { t } from "../i18n/i18n.ts";
-import type { ModelPreviewControl } from "./model-preview.ts";
+import type { ViewMode } from "./camera-controller.ts";
 
-export type ViewMode = "overview" | "game-window";
+export type { ViewMode };
 
 export interface TransportControls {
   element: HTMLElement;
@@ -97,48 +97,66 @@ export function buildViewModeSelect(
   return select;
 }
 
+/** The slider's steps from close (0) to far (`DISTANCE_STEPS`): a whole number reads in the percent the kit shows. */
+export const DISTANCE_STEPS = 100;
+
+export interface DistanceControl {
+  element: HTMLElement;
+  /** Puts the thumb at `step` (0 close, `DISTANCE_STEPS` far) without telling anyone. */
+  setStep: (step: number) => void;
+  /** Shows the control, or hides it where it does nothing (the overview). */
+  setVisible: (visible: boolean) => void;
+}
+
 /**
- * The controls of a model-only stage: play, step and reset the animations, and the
- * same overview / game window choice as a 2D stage, the game window being what
- * the game's camera shows at the round start.
+ * The distance between the two fighters, from close to far: the camera of the
+ * game window zooms out as they go apart. A labelled `<wuik-slider>` between
+ * its two ends' names, re-translated in place on a locale change.
  */
-export function buildModelControls(
-  control: ModelPreviewControl | undefined,
+export function buildDistanceControl(
+  initialStep: number,
+  onChange: (step: number) => void,
   localeRefreshers: Array<() => void>,
-): HTMLElement {
-  let playing = false;
-  const controls = document.createElement("wuik-toolbar");
-  controls.className = "background-preview__controls";
+): DistanceControl {
+  const element = document.createElement("div");
+  element.className = "background-preview__distance";
+  const caption = document.createElement("span");
+  caption.className = "background-preview__distance-caption";
+  const close = document.createElement("span");
+  const far = document.createElement("span");
+  const slider = document.createElement("wuik-slider");
+  slider.setAttribute("min", "0");
+  slider.setAttribute("max", String(DISTANCE_STEPS));
+  slider.setAttribute("step", "1");
+  slider.setAttribute("value", String(initialStep));
 
-  const playPauseLabel = (): string =>
-    playing ? t("background.pause", "Pause") : t("background.play", "Play");
-  const stepLabel = (): string => t("background.step", "Step");
-  const step = button(stepLabel);
-  step.addEventListener("click", () => control?.step());
-  const playPause = button(playPauseLabel);
-  playPause.addEventListener("click", () => {
-    playing = !playing;
-    playPause.textContent = playPauseLabel();
-    step.toggleAttribute("disabled", playing);
-    control?.setPlaying(playing);
+  const row = document.createElement("div");
+  row.className = "background-preview__distance-row";
+  row.append(close, slider, far);
+  element.append(caption, row);
+
+  const translate = (): void => {
+    const label = t("background.distanceLabel", "Fighters' distance");
+    caption.textContent = label;
+    slider.setAttribute("label", label);
+    close.textContent = t("background.distanceClose", "Close");
+    far.textContent = t("background.distanceFar", "Far");
+  };
+  translate();
+  localeRefreshers.push(translate);
+
+  slider.addEventListener("wuik-input", (event) => {
+    const value = (event as CustomEvent<{ value: number }>).detail.value;
+    onChange(Number(value));
   });
 
-  const resetLabel = (): string => t("background.reset", "Reset");
-  const reset = button(resetLabel);
-  reset.addEventListener("click", () => control?.reset());
-
-  const viewModeSelect = buildViewModeSelect(
-    "game-window",
-    (next) => control?.setViewMode(next),
-    localeRefreshers,
-  );
-
-  localeRefreshers.push(() => {
-    playPause.textContent = playPauseLabel();
-    step.textContent = stepLabel();
-    reset.textContent = resetLabel();
-  });
-
-  controls.append(playPause, step, reset, viewModeSelect);
-  return controls;
+  return {
+    element,
+    setStep(step) {
+      slider.setAttribute("value", String(step));
+    },
+    setVisible(visible) {
+      element.hidden = !visible;
+    },
+  };
 }

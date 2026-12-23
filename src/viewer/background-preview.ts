@@ -10,18 +10,12 @@ import {
   setStageSprites as defaultSetStageSprites,
 } from "../wasm/bridge.ts";
 import type {
-  BGCamera,
   BGElement,
   DrawnLayer,
   Sprite,
   StageData,
 } from "../wasm/types.ts";
-import {
-  GAME_VIEW,
-  canvasFactor,
-  gameWindowCamera,
-  overviewCamera,
-} from "./background-camera.ts";
+import { GAME_VIEW, canvasFactor } from "./background-camera.ts";
 import {
   type DrawCommand,
   INITIAL_PLAYBACK_STATE,
@@ -35,13 +29,9 @@ import {
   stepPlayback,
 } from "./background-composition.ts";
 import {
-  type CameraPosition,
-  arrowKeyStep,
-  cameraRange,
-  clampCamera,
-  dragCamera,
-  moduleCamera,
-} from "./camera-state.ts";
+  bindCameraInput,
+  createCameraController,
+} from "./camera-controller.ts";
 // BG element browser + background preview renderer (backlog item 004): a
 // side list of every configured BG element next to a composed, live
 // canvas preview — the first pixel-level rendering feature in this app.
@@ -69,18 +59,20 @@ import { type LayerList, buildLayerList } from "./layer-list.ts";
 import {
   INITIAL_VISIBILITY,
   type LayerVisibility,
+  MODEL_LAYER,
   isLayerVisible,
   toggleHidden,
   toggleShowAlone,
 } from "./layer-visibility.ts";
+import { START_DISTANCE, maxFightersDistance } from "./match-zoom.ts";
 import {
   type ModelPreviewControl,
   type ModelPreviewOptions,
   renderModelPreview as defaultRenderModelPreview,
 } from "./model-preview.ts";
 import {
-  type ViewMode,
-  buildModelControls,
+  DISTANCE_STEPS,
+  buildDistanceControl,
   buildTransportControls,
   buildViewModeSelect,
 } from "./preview-controls.ts";
@@ -259,17 +251,70 @@ export function renderBackgroundPreview(
   function appendModeBadge(container: HTMLElement): void {
     const badge = document.createElement("p");
     badge.className = "background-preview__mode-badge";
-    badge.textContent = t(
-      "background.modeBadge3D",
-      "3D preview — background elements stay screen-fixed",
-    );
+    badge.textContent = t("background.modeBadge3D", "3D preview");
     localeRefreshers.push(() => {
-      badge.textContent = t(
-        "background.modeBadge3D",
-        "3D preview — background elements stay screen-fixed",
-      );
+      badge.textContent = t("background.modeBadge3D", "3D preview");
     });
     container.appendChild(badge);
+  }
+
+  // The camera of the preview, for both kinds of stage: where the layers and
+  // the model are placed. Whatever draws again after it moved is set below.
+  let onCameraChange: () => void = () => {};
+  const camera = createCameraController(loadedStage, () => onCameraChange());
+  let visibility: LayerVisibility = INITIAL_VISIBILITY;
+
+  function showMovable(stack: HTMLElement): void {
+    stack.classList.toggle(
+      "background-preview__stack--movable",
+      camera.movable(),
+    );
+  }
+
+  /** What the model shows of the preview's state: its camera and whether it is shown. */
+  function showStateOnModel(): void {
+    modelControl?.setCamera(camera.camera());
+    modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
+  }
+
+  // The fighters' distance slider reads from close (0) to far (DISTANCE_STEPS)
+  // over the distances the zoom answers to; it opens where the fighters are at
+  // the round start.
+  const farthest = maxFightersDistance(loadedStage);
+  function stepOfDistance(distance: number): number {
+    if (farthest <= 0) return 0;
+    return Math.round(Math.min(1, distance / farthest) * DISTANCE_STEPS);
+  }
+
+  /** The view choice and, for a stage that zooms, the fighters' distance: appended to `controls`. Returns what puts them back in line with the camera. */
+  function appendCameraControls(controls: HTMLElement): () => void {
+    const viewModeSelect = buildViewModeSelect(
+      camera.viewMode(),
+      (next) => {
+        if (next === camera.viewMode()) return;
+        camera.setViewMode(next);
+        syncCameraControls();
+      },
+      localeRefreshers,
+    );
+    controls.appendChild(viewModeSelect);
+    const distance = buildDistanceControl(
+      stepOfDistance(START_DISTANCE),
+      (step) => camera.setFightersDistance((farthest * step) / DISTANCE_STEPS),
+      localeRefreshers,
+    );
+    const hasDistance = camera.zoomEnabled() && farthest > 0;
+    if (hasDistance) controls.appendChild(distance.element);
+
+    function syncCameraControls(): void {
+      distance.setVisible(camera.viewMode() === "game-window");
+    }
+    syncCameraControls();
+    return () => {
+      const at = camera.fightersDistance() ?? START_DISTANCE;
+      distance.setStep(stepOfDistance(at));
+      viewModeSelect.setAttribute("value", camera.viewMode());
+    };
   }
 
   const elements = loadedStage.elements ?? [];
@@ -293,7 +338,7 @@ export function renderBackgroundPreview(
     }
     // A model-based stage can legitimately have zero 2D BG elements — the
     // 3D model *is* the background. Skip straight to the 3D-only layer,
-    // none of the 2D list/canvas/playback machinery below applies.
+    // none of the 2D canvas/playback machinery below applies.
     // The game looks at a model through its 320 by 240 view, whatever the
     // stage's localcoord (model-camera.ts places the model for that view).
     const stack = document.createElement("div");
@@ -301,10 +346,64 @@ export function renderBackgroundPreview(
     setStackShape(stack, GAME_VIEW.width, GAME_VIEW.height);
     mountModelLayer(stack);
     appendModeBadge(stack);
-    const modelControls = buildModelControls(modelControl, localeRefreshers);
+    onCameraChange = () => {
+      showMovable(stack);
+      showStateOnModel();
+    };
+    showStateOnModel();
+    showMovable(stack);
+    localeRefreshers.push(
+      bindCameraInput(stack, stack, camera, localCoordSize.width),
+    );
+
+    const modelList = document.createElement("div");
+    modelList.className = "background-preview__list";
+    const modelRows = buildLayerList({
+      elements: [],
+      hasModel: true,
+      statusLabelOf: () => "",
+      onSelect: (index) => modelRows.setSelected(index),
+      onToggleHidden: (index) => {
+        visibility = toggleHidden(visibility, index);
+        modelRows.showVisibility(visibility);
+        showStateOnModel();
+      },
+      onToggleAlone: (index) => {
+        visibility = toggleShowAlone(visibility, index);
+        modelRows.showVisibility(visibility);
+        showStateOnModel();
+      },
+    });
+    localeRefreshers.push(() => modelRows.retranslate());
+    modelList.appendChild(modelRows.element);
+
+    let modelPlaying = false;
+    const modelTransport = buildTransportControls(
+      {
+        onTogglePlay: () => {
+          modelPlaying = !modelPlaying;
+          modelControl?.setPlaying(modelPlaying);
+          modelTransport.showPlaying(modelPlaying);
+        },
+        onStep: () => modelControl?.step(),
+        onReset: () => {
+          camera.reset();
+          modelControl?.reset();
+          syncCameraControls();
+        },
+      },
+      localeRefreshers,
+    );
+    const syncCameraControls = appendCameraControls(modelTransport.element);
+
     const modelPanel = document.createElement("div");
     modelPanel.className = "background-preview";
-    modelPanel.append(areaAround(stack), modelControls);
+    if (options.layersRoot) {
+      options.layersRoot.appendChild(modelList);
+      modelPanel.append(areaAround(stack), modelTransport.element);
+    } else {
+      modelPanel.append(modelList, areaAround(stack), modelTransport.element);
+    }
     root.appendChild(modelPanel);
     const unsubscribeLocale = onLocaleChange(() => {
       for (const refresh of localeRefreshers) refresh();
@@ -352,7 +451,11 @@ export function renderBackgroundPreview(
 
   const stack = document.createElement("div");
   stack.className = "background-preview__stack";
-  setStackShape(stack, localCoordSize.width, localCoordSize.height);
+  if (hasModelLayer) {
+    setStackShape(stack, GAME_VIEW.width, GAME_VIEW.height);
+  } else {
+    setStackShape(stack, localCoordSize.width, localCoordSize.height);
+  }
 
   const canvas = document.createElement("canvas");
   canvas.className = "background-preview__canvas";
@@ -405,18 +508,8 @@ export function renderBackgroundPreview(
   let layers: readonly DrawnLayer[] | null = null;
   let layerByIndex = new Map<number, DrawnLayer>();
   let layerList: LayerList | null = null;
-  let visibility: LayerVisibility = INITIAL_VISIBILITY;
-  // Where the user has moved the camera, in stage units from its start, always
-  // inside the stage's camera bounds.
-  const range = cameraRange(loadedStage);
-  let cameraPosition: CameraPosition = { x: 0, y: 0 };
   let playbackState: PlaybackState = INITIAL_PLAYBACK_STATE;
   let isPlaying = false;
-  // Backlog item 014: which sizing this 2D stage's canvas uses. Irrelevant
-  // for a 3D (hasModelLayer) stage — rebuildPlanAndDraw's own condition
-  // below already forces the fixed-window path for that case regardless of
-  // this value, and the toggle controlling it is never even rendered then.
-  let viewMode: ViewMode = "game-window";
   let lastFrameTimestamp: number | null = null;
   let rafHandle: number | null = null;
   // Backlog item 013: the last canvas extent actually applied, so a resize
@@ -429,25 +522,11 @@ export function renderBackgroundPreview(
   const sffBytesNonNull = sffBytes ?? new Uint8Array();
 
   // The view the layers are placed on and the canvas pixels per view pixel: a
-  // 2D stage is looked at through the game's 320 by 240 view, as large as its
-  // localcoord asks; a 3D stage's 2D layers keep the stage's own localcoord
-  // window, since its canvas shares a container with the 3D layer.
-  const view = hasModelLayer
-    ? { width: localCoordSize.width, height: localCoordSize.height }
-    : GAME_VIEW;
-  const factor = hasModelLayer ? 1 : canvasFactor(localCoordSize.width);
-
-  // The camera the module places the layers for: for a 2D stage the game's
-  // starting camera moved to where the user has put it (game window) or one
-  // that shows everything the game's camera can reach (overview). A 3D stage's
-  // 2D layers stay on the origin: its model has a camera of its own.
-  function currentCamera(): BGCamera {
-    if (hasModelLayer) return { x: 0, y: 0, zoom: 1 };
-    if (viewMode === "game-window") {
-      return moduleCamera(loadedStage, cameraPosition);
-    }
-    return overviewCamera(loadedStage, 0);
-  }
+  // stage is looked at through the game's 320 by 240 view, as large as its
+  // localcoord asks. A 3D stage's 2D layers are placed for the same camera as
+  // its model, which the game draws in that view too.
+  const view = GAME_VIEW;
+  const factor = canvasFactor(localCoordSize.width);
 
   // The stage is given to the module once, at the first placement, and freed
   // when the preview ends or another stage replaces it (see `stopPreview`).
@@ -522,7 +601,7 @@ export function renderBackgroundPreview(
       const result = await defaultDrawStage(
         handle,
         Math.floor(playbackState.elapsedTicksExact),
-        currentCamera(),
+        camera.camera(),
         view,
         options.stageBridgeOptions,
       );
@@ -590,6 +669,7 @@ export function renderBackgroundPreview(
     layerList?.refreshStatuses(animatedElementIndices);
   }
 
+  let syncCameraControls: () => void = () => {};
   const transport = buildTransportControls(
     {
       onTogglePlay: () => {
@@ -613,12 +693,13 @@ export function renderBackgroundPreview(
       },
       onReset: () => {
         playbackState = INITIAL_PLAYBACK_STATE;
-        cameraPosition = { x: 0, y: 0 };
         modelControl?.reset();
         // The next tick while playing measures its delta from the reset, not
         // from the frame drawn before it.
         lastFrameTimestamp = null;
-        void redrawAtCurrentTick();
+        // Puts the camera back too, which draws again.
+        camera.reset();
+        syncCameraControls();
       },
     },
     localeRefreshers,
@@ -627,100 +708,20 @@ export function renderBackgroundPreview(
   // Redraws arrive in the order the camera moved: a drag asks the module once
   // per pointer move, and a slower answer must not overwrite a newer one.
   let redrawQueue: Promise<void> = Promise.resolve();
-  function moveCameraTo(next: CameraPosition): void {
-    cameraPosition = clampCamera(next, range);
+  onCameraChange = () => {
+    showMovable(stack);
+    modelControl?.setCamera(camera.camera());
     redrawQueue = redrawQueue.then(redrawAtCurrentTick);
-  }
+  };
+  modelControl?.setCamera(camera.camera());
+  showMovable(stack);
 
-  // The camera is moved by dragging the stage or with the arrow keys while it
-  // has the focus; only a 2D stage in the game window has a camera to move
-  // (the overview shows everything, a 3D stage's model has its own camera).
-  function cameraIsMovable(): boolean {
-    return !hasModelLayer && viewMode === "game-window";
-  }
-
-  function showMovable(): void {
-    stack.classList.toggle(
-      "background-preview__stack--movable",
-      cameraIsMovable(),
-    );
-  }
-  showMovable();
-
-  if (!hasModelLayer) {
-    stack.tabIndex = 0;
-    stack.setAttribute("role", "group");
-    stack.setAttribute(
-      "aria-label",
-      t(
-        "background.stageLabel",
-        "Stage: drag it or use the arrow keys to move the camera",
-      ),
-    );
-    localeRefreshers.push(() => {
-      stack.setAttribute(
-        "aria-label",
-        t(
-          "background.stageLabel",
-          "Stage: drag it or use the arrow keys to move the camera",
-        ),
-      );
-    });
-
-    stack.addEventListener("keydown", (event) => {
-      if (!cameraIsMovable()) return;
-      const step = arrowKeyStep(event.key);
-      if (step === null) return;
-      event.preventDefault();
-      moveCameraTo({
-        x: cameraPosition.x + step.x,
-        y: cameraPosition.y + step.y,
-      });
-    });
-
-    let drag: {
-      clientX: number;
-      clientY: number;
-      from: CameraPosition;
-    } | null = null;
-    canvas.addEventListener("pointerdown", (event) => {
-      if (!cameraIsMovable()) return;
-      drag = {
-        clientX: event.clientX,
-        clientY: event.clientY,
-        from: cameraPosition,
-      };
-      const pointerId = (event as PointerEvent).pointerId;
-      if (pointerId !== undefined) canvas.setPointerCapture?.(pointerId);
-    });
-    canvas.addEventListener("pointermove", (event) => {
-      if (drag === null) return;
-      const width = canvas.getBoundingClientRect().width;
-      if (width <= 0) return;
-      // Screen pixels to a stage unit: the view is GAME_VIEW.width pixels
-      // across the canvas, and a stage unit is `localScale` view pixels; y
-      // moves by the zoom as well, as `moduleCamera` scales it.
-      const localScale = GAME_VIEW.width / localCoordSize.width;
-      const screenPerUnit = (width / GAME_VIEW.width) * localScale;
-      const zoom = gameWindowCamera(loadedStage, 0).zoom;
-      moveCameraTo(
-        dragCamera(
-          drag.from,
-          {
-            dx: event.clientX - drag.clientX,
-            dy: event.clientY - drag.clientY,
-          },
-          { x: screenPerUnit, y: screenPerUnit * zoom },
-          range,
-        ),
-      );
-    });
-    const endDrag = (): void => {
-      drag = null;
-    };
-    canvas.addEventListener("pointerup", endDrag);
-    canvas.addEventListener("pointercancel", endDrag);
-  }
+  // The camera is moved by dragging the stage (a 3D stage's too: the 2D layers
+  // lie over its model) or with the arrow keys while it has the focus; only the
+  // game window has a camera to move, the overview shows everything.
+  localeRefreshers.push(
+    bindCameraInput(stack, canvas, camera, localCoordSize.width),
+  );
 
   const unsubscribeLocale = onLocaleChange(() => {
     for (const refresh of localeRefreshers) refresh();
@@ -774,20 +775,24 @@ export function renderBackgroundPreview(
     status.remove();
     layerList = buildLayerList({
       elements,
+      hasModel: hasModelLayer,
       statusLabelOf: statusLabelFor,
       onSelect: (index) => {
-        selectedElementIndex = index;
+        // The model has no outline: selecting its row only marks the row.
+        selectedElementIndex = index === MODEL_LAYER ? null : index;
         layerList?.setSelected(index);
         drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
       },
       onToggleHidden: (index) => {
         visibility = toggleHidden(visibility, index);
         layerList?.showVisibility(visibility);
+        modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
         rebuildPlanAndDraw();
       },
       onToggleAlone: (index) => {
         visibility = toggleShowAlone(visibility, index);
         layerList?.showVisibility(visibility);
+        modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
         rebuildPlanAndDraw();
       },
     });
@@ -795,25 +800,7 @@ export function renderBackgroundPreview(
     list.appendChild(layerList.element);
 
     const controls = transport.element;
-    // Backlog item 014: the overview/game-window toggle only makes sense
-    // for a 2D stage — a 3D stage's `stack` hosts its own independent 3D
-    // viewport with no bounding-box concept, so the control is not rendered
-    // at all (never just disabled) rather than offering a choice that can
-    // never do anything for that stage.
-    if (!hasModelLayer) {
-      const viewModeSelect = buildViewModeSelect(
-        viewMode,
-        (next) => {
-          if (next === viewMode) return;
-          viewMode = next;
-          showMovable();
-          void resolveLayersForCurrentTick().then(rebuildPlanAndDraw);
-        },
-        localeRefreshers,
-      );
-
-      controls.appendChild(viewModeSelect);
-    }
+    syncCameraControls = appendCameraControls(controls);
 
     panel.appendChild(controls);
 

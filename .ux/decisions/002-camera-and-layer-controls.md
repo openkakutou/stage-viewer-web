@@ -22,4 +22,4 @@ status: accepted
 - Following the fighters (the game's camera zooms out when they go apart): needs a fighter model; the preview takes them near the middle.
 
 **Consequences.**
-- `shortcut` in `settledZoom`: an `autozoom` stage's height term of `MinScale` is left out, and fighters far apart are not modelled.
+- `shortcut` in `settledZoom` (since replaced by `match-zoom.ts`, decision 003): an `autozoom` stage's height term of `MinScale` is left out, and fighters far apart are not modelled.

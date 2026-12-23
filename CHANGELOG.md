@@ -9,12 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The fighters' distance, a slider from Close to Far beside the View choice, for a stage that zooms (zoomin or zoomout other than 1, or autozoom): the game window's camera zooms out as the game's does when the two fighters go apart, `320 / (distance + 2 * tension)` held between zoomout and zoomin (Ikemen GO's camera.go), and the camera's bounds follow the zoom (sideways, and the top with boundhighzoomdelta). An autozoom stage's lowest zoom now counts the height term, and a stage that does not autozoom the extension of its bounds, in its `MinScale`. Works for 2D and 3D stages.
+- The 3D model is a row of the Layers list, first, with Hide and Show alone; showing a 2D layer alone hides the model, and the model alone hides every 2D layer. A model-only stage has its Layers list too.
+- A 3D stage's 2D layers follow the same camera as its model, as Ikemen GO draws them (stage.go draws the model and the BG layers for one `pos` and `scl`): they were fixed on the screen. They are placed in the game's 320 by 240 view, as those of a 2D stage.
 - A 3D stage's camera moves as a 2D stage's does: dragging, sideways and now up and down, or the arrow keys (8 stage units) when the stage has the focus, held inside the stage's camera bounds (boundleft, boundright, boundhigh, boundlow) in the game window. The 3D stage is a focus stop with a visible focus ring.
 - A 3D stage has a Step button beside Play or Pause and Reset: it plays the model's animations one tick (1/60 s), and is off while playing. On a 3D stage that also has 2D layers, Step moves both.
 
 ### Changed
 
 - Uses stage v0.34.0.
+- The 3D preview's badge reads "3D preview": it used to add that the 2D layers stay screen-fixed, which is no longer true.
+- The Overview does not move, for either kind of stage: a 3D stage's overview could be dragged sideways without a limit, a 2D stage's could not. Drag and arrow keys act in the game window only.
 
 ## [0.15.0] - 2026-12-23
 

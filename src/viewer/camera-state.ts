@@ -4,7 +4,9 @@
 // stage units (the stage's localcoord), relative to where the camera starts
 // (`startx`/`starty`), as Ikemen GO's camera `Pos` is.
 import type { BGCamera, StageData } from "../wasm/types.ts";
-import { GAME_VIEW, gameWindowCamera } from "./background-camera.ts";
+import { gameWindowCamera } from "./background-camera.ts";
+import { GAME_VIEW } from "./game-view.ts";
+import { boundsAtZoom } from "./match-zoom.ts";
 
 export interface CameraPosition {
   x: number;
@@ -21,16 +23,30 @@ export interface CameraRange {
 /** How far one arrow key press moves the camera, in stage units. */
 export const KEY_STEP = 8;
 
-/** The camera bounds relative to the camera's start, each pair ordered (a file may write them the wrong way round). */
-export function cameraRange(stage: StageData): CameraRange {
+/**
+ * The camera bounds relative to the camera's start, each pair ordered (a file
+ * may write them the wrong way round). With `zoom`, the range the game's camera
+ * has at that zoom (`boundsAtZoom`); without it, the bounds as written.
+ */
+export function cameraRange(stage: StageData, zoom?: number): CameraRange {
   const { cameraBounds, bgDef } = stage;
   const startX = bgDef.cameraStartX ?? 0;
   const startY = bgDef.cameraStartY ?? 0;
+  const low = Math.max(cameraBounds.high, cameraBounds.low) - startY;
+  if (zoom === undefined) {
+    return {
+      left: Math.min(cameraBounds.left, cameraBounds.right) - startX,
+      right: Math.max(cameraBounds.left, cameraBounds.right) - startX,
+      high: Math.min(cameraBounds.high, cameraBounds.low) - startY,
+      low,
+    };
+  }
+  const bounds = boundsAtZoom(stage, zoom);
   return {
-    left: Math.min(cameraBounds.left, cameraBounds.right) - startX,
-    right: Math.max(cameraBounds.left, cameraBounds.right) - startX,
-    high: Math.min(cameraBounds.high, cameraBounds.low) - startY,
-    low: Math.max(cameraBounds.high, cameraBounds.low) - startY,
+    left: bounds.left - startX,
+    right: bounds.right - startX,
+    high: bounds.high - startY,
+    low,
   };
 }
 
@@ -92,10 +108,11 @@ export function arrowKeyStep(key: string): CameraPosition | null {
 export function moduleCamera(
   stage: StageData,
   position: CameraPosition,
+  zoom?: number,
 ): BGCamera {
   const localWidth =
     stage.bgDef.localCoordWidth > 0 ? stage.bgDef.localCoordWidth : 320;
   const localScale = GAME_VIEW.width / localWidth;
-  const camera = gameWindowCamera(stage, position.x * localScale);
+  const camera = gameWindowCamera(stage, position.x * localScale, zoom);
   return { ...camera, y: position.y * localScale * camera.zoom };
 }

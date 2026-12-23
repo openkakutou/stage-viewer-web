@@ -16,18 +16,7 @@ import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import type { BGCamera, StageData } from "../wasm/types.ts";
-import {
-  GAME_VIEW,
-  gameWindowCamera,
-  overviewCamera,
-} from "./background-camera.ts";
-import {
-  type CameraPosition,
-  arrowKeyStep,
-  cameraRange,
-  clampCamera,
-  moduleCamera,
-} from "./camera-state.ts";
+import { gameWindowCamera } from "./background-camera.ts";
 import {
   stageCameraMatrix,
   stageCameraOf,
@@ -60,10 +49,12 @@ export interface ModelPreviewControl {
   setPlaying(playing: boolean): void;
   /** Plays the animations one 1/60 s step, once. */
   step(): void;
-  /** The animations back to their first step and the camera back to where it opened. */
+  /** The animations back to their first step. */
   reset(): void;
-  /** Where the camera looks from: what the game's camera shows at the round start, or everything it can reach. */
-  setViewMode(mode: "overview" | "game-window"): void;
+  /** Where the camera looks from, as the preview's camera places the 2D layers: its position and zoom in view pixels. */
+  setCamera(camera: BGCamera): void;
+  /** Shows the model or hides it (a hidden model is not drawn; the animations go on). */
+  setVisible(visible: boolean): void;
 }
 
 export interface ModelPreviewOptions {
@@ -271,10 +262,7 @@ export function renderModelPreview(
   // is `false` once the overlay has been removed (success or superseded by
   // a failure banner), so this is a safe no-op then.
   let loadingText: HTMLElement | null = null;
-  // Re-translates the viewport's label in place; set once the viewport exists.
-  let relabelViewport: (() => void) | null = null;
   const unsubscribeLocale = onLocaleChange(() => {
-    relabelViewport?.();
     if (currentFailureReason) {
       root.replaceChildren(buildFailureBanner(currentFailureReason()));
     } else if (loadingText?.isConnected) {
@@ -320,13 +308,10 @@ export function renderModelPreview(
 
   const loadedStage = stage;
   const view = stageViewOf(loadedStage);
-  // The camera moves like the 2D preview's: the game's own at the round start
-  // or the overview, moved by dragging or with the arrow keys, in stage units
-  // from its start and inside the camera's bounds in the game window.
-  let viewMode: "overview" | "game-window" = "game-window";
-  const range = cameraRange(loadedStage);
-  const localScale = GAME_VIEW.width / view.localWidth;
-  let position: CameraPosition = { x: 0, y: 0 };
+  // The camera is the preview's: it moves it and gives it here (`setCamera`),
+  // the game's own at the round start until it does.
+  let bgCamera: BGCamera = gameWindowCamera(loadedStage, 0);
+  let modelVisible = true;
   let playing = false;
   let lastFrameTime: number | null = null;
   let pendingTicks = 0;
@@ -347,24 +332,9 @@ export function renderModelPreview(
     unsubscribeLocale();
   });
 
-  /** The overview shows everything the camera can reach, so only the game window keeps the camera in the bounds (and moves it up and down). */
-  function moveCameraTo(next: CameraPosition): void {
-    if (viewMode === "game-window") {
-      position = clampCamera(next, range);
-      return;
-    }
-    position = { x: next.x, y: position.y };
-  }
-
-  /** Points the camera at where the game's camera (or the overview) looks from. */
+  /** Points the camera at where the preview's camera looks from. */
   function placeCamera(): void {
     if (!camera) return;
-    let bgCamera: BGCamera;
-    if (viewMode === "game-window") {
-      bgCamera = moduleCamera(loadedStage, position);
-    } else {
-      bgCamera = overviewCamera(loadedStage, position.x * localScale);
-    }
     const matrix = stageCameraMatrix(view, stageCameraOf(bgCamera));
     camera.projectionMatrix.fromArray(matrix);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
@@ -381,7 +351,11 @@ export function renderModelPreview(
       advanceAnimations(timestamp);
       placeCamera();
       applySurfaceColor(activeRenderer, canvas);
-      activeRenderer.render(activeScene, activeCamera);
+      if (modelVisible) {
+        activeRenderer.render(activeScene, activeCamera);
+      } else {
+        activeRenderer.clear();
+      }
       if (playing) requestRender();
     });
   }
@@ -437,64 +411,19 @@ export function renderModelPreview(
       requestRender();
     },
     reset() {
-      position = { x: 0, y: 0 };
       pendingTicks = 0;
       prepared?.reset();
       requestRender();
     },
-    setViewMode(mode) {
-      viewMode = mode;
-      moveCameraTo(position);
+    setCamera(next) {
+      bgCamera = next;
+      requestRender();
+    },
+    setVisible(visible) {
+      modelVisible = visible;
       requestRender();
     },
   };
-
-  // The viewport is a focus stop: the arrow keys move the camera as they do a
-  // 2D stage's.
-  viewport.tabIndex = 0;
-  viewport.setAttribute("role", "group");
-  relabelViewport = (): void => {
-    viewport.setAttribute(
-      "aria-label",
-      t(
-        "background.stageLabel",
-        "Stage: drag it or use the arrow keys to move the camera",
-      ),
-    );
-  };
-  relabelViewport();
-  viewport.addEventListener("keydown", (event) => {
-    const step = arrowKeyStep(event.key);
-    if (step === null) return;
-    event.preventDefault();
-    moveCameraTo({ x: position.x + step.x, y: position.y + step.y });
-    requestRender();
-  });
-
-  let drag: { x: number; y: number } | null = null;
-  viewport.addEventListener("pointerdown", (event) => {
-    drag = { x: event.clientX, y: event.clientY };
-    viewport.setPointerCapture?.(event.pointerId);
-  });
-  viewport.addEventListener("pointermove", (event) => {
-    if (drag === null) return;
-    const width = canvas.clientWidth || 1;
-    // Screen pixels to a stage unit, as the 2D stage does; y moves by the zoom
-    // as well, as `moduleCamera` scales it. Dragging right moves the camera left.
-    const screenPerUnit = (width / GAME_VIEW.width) * localScale;
-    const zoom = gameWindowCamera(loadedStage, 0).zoom;
-    moveCameraTo({
-      x: position.x - (event.clientX - drag.x) / screenPerUnit,
-      y: position.y - (event.clientY - drag.y) / (screenPerUnit * zoom),
-    });
-    drag = { x: event.clientX, y: event.clientY };
-    requestRender();
-  });
-  const endDrag = () => {
-    drag = null;
-  };
-  viewport.addEventListener("pointerup", endDrag);
-  viewport.addEventListener("pointercancel", endDrag);
 
   (async () => {
     const [rendererOutcome, gltfOutcome] = await Promise.allSettled([

@@ -70,6 +70,7 @@ function fakeRenderer() {
     setPixelRatio: vi.fn(),
     setClearColor: vi.fn(),
     render: vi.fn(),
+    clear: vi.fn(),
     dispose: vi.fn(),
     domElement: document.createElement("canvas"),
     // biome-ignore lint/suspicious/noExplicitAny: minimal test double, not the real class
@@ -210,13 +211,7 @@ async function mountMovable(
     rafState.callback = null;
     callback?.(timestamp);
   };
-  const press = (key: string): void => {
-    viewport.dispatchEvent(
-      new KeyboardEvent("keydown", { key, cancelable: true }),
-    );
-    frame();
-  };
-  return { control, renderer, node, viewport, frame, press };
+  return { control, renderer, node, viewport, frame };
 }
 
 describe("renderModelPreview — no 3D content", () => {
@@ -462,10 +457,9 @@ describe("renderModelPreview — success path", () => {
     });
   });
 
-  it("pans the camera when the viewport is dragged, coalescing the render through requestAnimationFrame", async () => {
+  it("moves the picture when the camera is set, coalescing the render through requestAnimationFrame", async () => {
     const root = document.createElement("div");
     const renderer = fakeRenderer();
-    const createRenderer = vi.fn().mockReturnValue(renderer);
     const loadGLTF = vi
       .fn()
       // biome-ignore lint/suspicious/noExplicitAny: minimal test double
@@ -477,80 +471,34 @@ describe("renderModelPreview — success path", () => {
       rafState.callback = cb;
       return 1;
     });
-    const cancelAnimationFrame = vi.fn();
 
-    renderModelPreview(
+    const control = renderModelPreview(
       root,
       stage({
         bgDef: bgDef({ fov: 90, near: 1, far: 100, resolvedZOffset: 120 }),
         model: model({ offsetZ: -1 }),
-        cameraBounds: { left: -1000, right: 1000, high: 0, low: 0 },
-      }),
-      successAssets(),
-      { createRenderer, loadGLTF, requestAnimationFrame, cancelAnimationFrame },
-    );
-    await vi.waitFor(() => {
-      expect(renderer.render).toHaveBeenCalled();
-    });
-    renderer.render.mockClear();
-
-    const viewport = root.querySelector(
-      ".model-preview__viewport",
-    ) as HTMLElement;
-    const canvas = viewport.querySelector("canvas") as HTMLCanvasElement;
-    Object.defineProperty(canvas, "clientWidth", { value: 320 });
-    viewport.dispatchEvent(new MouseEvent("pointerdown", { clientX: 100 }));
-    viewport.dispatchEvent(new MouseEvent("pointermove", { clientX: 110 }));
-
-    expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
-    rafState.callback?.(0);
-    expect(renderer.render).toHaveBeenCalledTimes(1);
-    // Dragging 10 pixels right moves the camera 10 left, so the origin lands 10 right of the centre.
-    expect(originPixel(renderer, 0)).toBeCloseTo(170, 3);
-  });
-
-  it("keeps the camera inside the stage's bounds in the game window", async () => {
-    const root = document.createElement("div");
-    const renderer = fakeRenderer();
-    const loadGLTF = vi
-      .fn()
-      // biome-ignore lint/suspicious/noExplicitAny: minimal test double
-      .mockResolvedValue({ scene: new Object3D() } as any);
-    const rafState: { callback: FrameRequestCallback | null } = {
-      callback: null,
-    };
-    renderModelPreview(
-      root,
-      stage({
-        bgDef: bgDef({ fov: 90, near: 1, far: 100, resolvedZOffset: 120 }),
-        model: model({ offsetZ: -1 }),
-        cameraBounds: { left: -5, right: 5, high: 0, low: 0 },
       }),
       successAssets(),
       {
         createRenderer: vi.fn().mockReturnValue(renderer),
         loadGLTF,
-        requestAnimationFrame: (cb) => {
-          rafState.callback = cb;
-          return 1;
-        },
+        requestAnimationFrame,
         cancelAnimationFrame: vi.fn(),
       },
     );
     await vi.waitFor(() => {
       expect(renderer.render).toHaveBeenCalled();
     });
-    const viewport = root.querySelector(
-      ".model-preview__viewport",
-    ) as HTMLElement;
-    const canvas = viewport.querySelector("canvas") as HTMLCanvasElement;
-    Object.defineProperty(canvas, "clientWidth", { value: 320 });
-    viewport.dispatchEvent(new MouseEvent("pointerdown", { clientX: 0 }));
-    viewport.dispatchEvent(new MouseEvent("pointermove", { clientX: 100 }));
-    rafState.callback?.(0);
+    renderer.render.mockClear();
 
-    // The bounds are -5..5: the camera stops at -5, the origin 5 pixels right.
-    expect(originPixel(renderer, 0)).toBeCloseTo(165, 3);
+    control?.setCamera({ x: 10, y: 0, zoom: 1 });
+    control?.setCamera({ x: -10, y: 0, zoom: 1 });
+
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
+    rafState.callback?.(0);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    // A camera 10 to the left shows the origin 10 to the right of the centre.
+    expect(originPixel(renderer, 0)).toBeCloseTo(170, 3);
   });
 
   it("keeps the renderer and camera in sync with the host's resized CSS size", async () => {
@@ -666,78 +614,32 @@ describe("renderModelPreview — success path", () => {
   });
 });
 
-describe("renderModelPreview — camera keys, vertical drag and Step", () => {
+describe("renderModelPreview — camera, visibility and Step", () => {
   const bounds = { left: -5, right: 5, high: -3, low: 20 };
 
-  it("moves the camera 8 stage units with an arrow key, and stops at the stage's bounds", async () => {
-    const { renderer, press } = await mountMovable({
-      left: -20,
-      right: 12,
-      high: 0,
-      low: 0,
-    });
-    press("ArrowRight");
-    // The camera went 8 right: the origin lands 8 pixels left of the centre.
-    expect(originPixel(renderer, 0)).toBeCloseTo(152, 3);
-    press("ArrowRight");
-    // The right bound is 12: the second press stops there.
-    expect(originPixel(renderer, 0)).toBeCloseTo(148, 3);
-    for (let i = 0; i < 5; i++) press("ArrowLeft");
-    // The left bound is -20.
-    expect(originPixel(renderer, 0)).toBeCloseTo(180, 3);
-  });
-
-  it("moves the camera up and down within boundhigh and boundlow", async () => {
-    const { renderer, press } = await mountMovable(bounds);
+  it("moves the picture up when the camera is set lower", async () => {
+    const { control, renderer, frame } = await mountMovable(bounds);
     const start = originPixelY(renderer);
-    press("ArrowDown");
+
+    control?.setCamera({ x: 0, y: 8, zoom: 1 });
+    frame();
+
     // The camera went 8 down: the picture goes 8 pixels up.
     expect(originPixelY(renderer)).toBeCloseTo(start - 8, 3);
-    press("ArrowUp");
-    press("ArrowUp");
-    // boundhigh is -3: the camera stops 3 above where it started.
-    expect(originPixelY(renderer)).toBeCloseTo(start + 3, 3);
-    for (let i = 0; i < 5; i++) press("ArrowDown");
-    // boundlow is 20.
-    expect(originPixelY(renderer)).toBeCloseTo(start - 20, 3);
   });
 
-  it("moves the camera up and down when the viewport is dragged vertically, inside the bounds", async () => {
-    const { renderer, viewport, frame } = await mountMovable(bounds);
-    const start = originPixelY(renderer);
-    viewport.dispatchEvent(
-      new MouseEvent("pointerdown", { clientX: 0, clientY: 100 }),
-    );
-    viewport.dispatchEvent(
-      new MouseEvent("pointermove", { clientX: 0, clientY: 90 }),
-    );
+  it("draws nothing for the model while it is hidden, and draws it again when shown", async () => {
+    const { control, renderer, frame } = await mountMovable(bounds);
+    renderer.render.mockClear();
+
+    control?.setVisible(false);
     frame();
-    // Dragging 10 pixels up moves the camera 10 down.
-    expect(originPixelY(renderer)).toBeCloseTo(start - 10, 3);
-    viewport.dispatchEvent(
-      new MouseEvent("pointermove", { clientX: 0, clientY: -500 }),
-    );
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(renderer.clear).toHaveBeenCalledTimes(1);
+
+    control?.setVisible(true);
     frame();
-    expect(originPixelY(renderer)).toBeCloseTo(start - 20, 3);
-  });
-
-  it("ignores a key that is not an arrow", async () => {
-    const { renderer, viewport, press } = await mountMovable(bounds);
-    const before = renderer.render.mock.calls.length;
-    const event = new KeyboardEvent("keydown", { key: "a", cancelable: true });
-    viewport.dispatchEvent(event);
-    press("a");
-    expect(event.defaultPrevented).toBe(false);
-    expect(renderer.render.mock.calls.length).toBe(before);
-  });
-
-  it("is a focus stop labelled with how to move the camera", async () => {
-    const { viewport } = await mountMovable(bounds);
-    expect(viewport.tabIndex).toBe(0);
-    expect(viewport.getAttribute("role")).toBe("group");
-    expect(viewport.getAttribute("aria-label")).toBe(
-      "Stage: drag it or use the arrow keys to move the camera",
-    );
+    expect(renderer.render).toHaveBeenCalledTimes(1);
   });
 
   it("goes one tick forward with step, and no more however long it waits", async () => {
@@ -753,17 +655,20 @@ describe("renderModelPreview — camera keys, vertical drag and Step", () => {
     expect(node.position.x).toBeCloseTo(0.2, 4);
   });
 
-  it("puts the animation and the camera back at their start with reset after steps and a key", async () => {
-    const { control, node, frame, press, renderer } =
-      await mountMovable(bounds);
-    const start = originPixelY(renderer);
+  it("puts the animation back at its start with reset, and leaves the camera where it was set", async () => {
+    const { control, node, frame, renderer } = await mountMovable(bounds);
+    control?.setCamera({ x: 0, y: 8, zoom: 1 });
+    frame();
+    const moved = originPixelY(renderer);
     control?.step();
     control?.step();
     frame();
-    press("ArrowDown");
+    expect(node.position.x).toBeCloseTo(0.2, 4);
+
     control?.reset();
     frame();
+
     expect(node.position.x).toBe(0);
-    expect(originPixelY(renderer)).toBeCloseTo(start, 3);
+    expect(originPixelY(renderer)).toBeCloseTo(moved, 3);
   });
 });

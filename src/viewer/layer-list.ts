@@ -5,10 +5,16 @@
 // `layer-visibility.ts`.
 import { t } from "../i18n/i18n.ts";
 import type { BGElement } from "../wasm/types.ts";
-import { type LayerVisibility, isLayerVisible } from "./layer-visibility.ts";
+import {
+  type LayerVisibility,
+  MODEL_LAYER,
+  isLayerVisible,
+} from "./layer-visibility.ts";
 
 export interface LayerListOptions {
   elements: readonly BGElement[];
+  /** The stage has a 3D model: its row comes first (it is drawn behind the 2D layers) and answers to `MODEL_LAYER`. */
+  hasModel?: boolean;
   statusLabelOf: (index: number) => string;
   onSelect: (index: number) => void;
   onToggleHidden: (index: number) => void;
@@ -65,7 +71,28 @@ export function buildLayerList(options: LayerListOptions): LayerList {
   const rows = new Map<number, Row>();
   let visibility: LayerVisibility | null = null;
 
+  // One row per layer: the model (index MODEL_LAYER) then every 2D element.
+  const layers: Array<{
+    index: number;
+    summary: () => string;
+    status: string;
+  }> = [];
+  if (options.hasModel) {
+    layers.push({
+      index: MODEL_LAYER,
+      summary: () => t("background.modelRow", "3D model"),
+      status: "",
+    });
+  }
   options.elements.forEach((layer, index) => {
+    layers.push({
+      index,
+      summary: () => rowSummaryText(layer),
+      status: options.statusLabelOf(index),
+    });
+  });
+
+  for (const { index, summary, status: initialStatus } of layers) {
     const item = document.createElement("div");
     item.className = "background-preview__item";
 
@@ -87,9 +114,9 @@ export function buildLayerList(options: LayerListOptions): LayerList {
     item.append(row, hide, alone);
     element.appendChild(item);
     rows.set(index, { row, main, status, hide, alone });
-    main.textContent = rowSummaryText(layer);
-    status.textContent = statusText(options.statusLabelOf(index));
-  });
+    main.textContent = summary();
+    status.textContent = statusText(initialStatus);
+  }
 
   function showActions(): void {
     for (const [index, entry] of rows) {
@@ -118,12 +145,14 @@ export function buildLayerList(options: LayerListOptions): LayerList {
       }
     },
     retranslate() {
-      options.elements.forEach((layer, index) => {
+      for (const { index, summary } of layers) {
         const entry = rows.get(index);
-        if (!entry) return;
-        entry.main.textContent = rowSummaryText(layer);
-        entry.status.textContent = statusText(options.statusLabelOf(index));
-      });
+        if (!entry) continue;
+        entry.main.textContent = summary();
+        if (index !== MODEL_LAYER) {
+          entry.status.textContent = statusText(options.statusLabelOf(index));
+        }
+      }
       showActions();
     },
     setSelected(selected) {

@@ -37,7 +37,7 @@
     "dimension2D": "This is a 2D stage — Top and Bottom bounds are not used."
   },
   "background": {
-    "modeBadge3D": "3D preview — background elements stay screen-fixed",
+    "modeBadge3D": "3D preview",
     "noElements": "No BG elements configured.",
     "decodingSprites": "Decoding sprites…",
     "play": "Play",
@@ -55,7 +55,11 @@
     "hide": "Hide",
     "show": "Show",
     "showAlone": "Show alone",
-    "stageLabel": "Stage: drag it or use the arrow keys to move the camera"
+    "stageLabel": "Stage: drag it or use the arrow keys to move the camera",
+    "modelRow": "3D model",
+    "distanceLabel": "Fighters' distance",
+    "distanceClose": "Close",
+    "distanceFar": "Far"
   },
   "model": {
     "loadingPreview": "Loading 3D preview…",

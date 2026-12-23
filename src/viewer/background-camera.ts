@@ -1,10 +1,11 @@
 // The cameras the preview gives the `stage` module (`placeBGElements`), backlog
 // item 024. The module places every layer for a camera, as Ikemen GO does; what
 // is decided here is only which camera the preview looks through. Pure: no DOM.
-import type { BGCamera, BGView, StageData } from "../wasm/types.ts";
+import type { BGCamera, StageData } from "../wasm/types.ts";
+import { GAME_VIEW, aspectCorrection } from "./game-view.ts";
+import { AUTO_ZOOM_OUT, roundStartZoom } from "./match-zoom.ts";
 
-/** Ikemen GO's game view, 320 by 240: the module's units for a 2D stage. */
-export const GAME_VIEW: BGView = { width: 320, height: 240 };
+export { GAME_VIEW };
 
 /**
  * How many canvas pixels one view pixel is: a stage drawn from art made for a
@@ -15,85 +16,18 @@ export function canvasFactor(localCoordWidth: number): number {
   return Math.max(1, Math.ceil(localCoordWidth / GAME_VIEW.width - 0.01));
 }
 
-/** Ikemen GO's `LegacyZoomMin`, the zoom out an `autozoom` stage gets when it writes none (stage's `ResolveCameraZoom`). */
-const AUTO_ZOOM_OUT = 5 / 8;
-
-/**
- * The zoom a match settles at with the fighters near the middle, which is what
- * the game window shows. Ikemen GO's camera starts at `startzoom`, but its first
- * update holds the scale to `ScaleBound` (camera.go:288-296): between `MinScale`
- * and `zoomin`, as soon as the stage zooms at all (`zoomin`, `zoomout` or
- * `autozoom`); a stage that does not zoom stays at 1. `MinScale` is
- * `max(zoomout, min(zoomin, gameWidth / (gameWidth + width of the camera
- * bounds)))` (camera.go:187-194, the width in view pixels). So Training
- * (startzoom 1, zoomin 0.8) is at 0.8, not 1.
- * shortcut: the fighters are taken near the middle (they zoom the camera out
- * when they go far apart) and an `autozoom` stage's own height term in
- * `MinScale` is left out; upgrade when a stage needs a fighter-aware camera.
- */
-function settledZoom(stage: StageData): number {
-  const { bgDef, cameraBounds } = stage;
-  const zoomIn = bgDef.zoomIn > 0 ? bgDef.zoomIn : 1;
-  let zoomOut = bgDef.zoomOut > 0 ? bgDef.zoomOut : 1;
-  if (bgDef.autoZoom && zoomOut === 1) zoomOut = AUTO_ZOOM_OUT;
-  const zooms = bgDef.autoZoom || zoomIn !== 1 || zoomOut !== 1;
-  if (!zooms) return 1;
-
-  const startZoom = bgDef.startZoom ?? 1;
-  const start = startZoom > 0 ? startZoom : 1;
-  const localWidth = bgDef.localCoordWidth > 0 ? bgDef.localCoordWidth : 320;
-  const localScale = GAME_VIEW.width / localWidth;
-  const boundsWidth =
-    Math.abs(cameraBounds.right - cameraBounds.left) * localScale;
-  const widthScale = GAME_VIEW.width / (GAME_VIEW.width + boundsWidth);
-  const minScale = Math.max(zoomOut, Math.min(zoomIn, widthScale));
-  return Math.max(minScale, Math.min(zoomIn, start));
-}
-
 /**
  * The camera the game window looks through: Ikemen GO's `Pos` is relative to
  * the stage's `startx`/`starty`, so it is the origin, at the zoom a match
- * settles at (`settledZoom`). `panX` is how far the camera has moved, in view
- * pixels.
+ * opens at (`roundStartZoom`), or at `zoom` when the fighters' distance sets
+ * one. `panX` is how far the camera has moved, in view pixels.
  */
-export function gameWindowCamera(stage: StageData, panX: number): BGCamera {
-  return { x: panX, y: 0, zoom: settledZoom(stage) };
-}
-
-/**
- * How far Ikemen GO moves the stage on the view when its localcoord height is
- * not the view's (camera.go:149-160; the same rule as the module's
- * `aspectCorrection`, which placement applies and this needs to know where the
- * ground is): a shorter stage is bottom-aligned, less its `overdrawlow`, up to
- * half the gap; a taller one is cropped by its `cuthigh` and `cutlow`.
- */
-function aspectCorrection(
-  bgDef: StageData["bgDef"],
-  localScale: number,
-): number {
-  const localHeight =
-    bgDef.localCoordHeight > 0 ? bgDef.localCoordHeight : GAME_VIEW.height;
-  const stageHeight = localHeight * localScale;
-  const view = GAME_VIEW.height;
-  if (stageHeight === view) return 0;
-  if (stageHeight < view) {
-    const gap = view - stageHeight;
-    return Math.min(
-      0,
-      -gap + Math.min(gap / 2, (bgDef.overdrawLow ?? 0) * localScale),
-    );
-  }
-  const cutHigh = bgDef.cutHigh ?? 0;
-  const groundHeight = bgDef.resolvedZOffset ?? 0;
-  const cutLow =
-    bgDef.cutLow ?? Math.trunc(localHeight - groundHeight - localHeight * 0.05);
-  const excess = Math.ceil(stageHeight) - view;
-  if (cutHigh + cutLow <= 0) return excess;
-  const high = Math.ceil(cutHigh * localScale);
-  const low = Math.ceil(cutLow * localScale);
-  const share = (high * excess) / (high + low);
-  if (excess - share <= cutLow) return share;
-  return excess - low;
+export function gameWindowCamera(
+  stage: StageData,
+  panX: number,
+  zoom: number = roundStartZoom(stage),
+): BGCamera {
+  return { x: panX, y: 0, zoom };
 }
 
 /**

@@ -37,7 +37,7 @@
     "dimension2D": "Ce stage est en 2D — les limites Haut et Bas ne sont pas utilisées."
   },
   "background": {
-    "modeBadge3D": "Aperçu 3D — les éléments d'arrière-plan restent fixes à l'écran",
+    "modeBadge3D": "Aperçu 3D",
     "noElements": "Aucun élément d'arrière-plan configuré.",
     "decodingSprites": "Décodage des sprites…",
     "play": "Lecture",
@@ -55,7 +55,11 @@
     "hide": "Masquer",
     "show": "Afficher",
     "showAlone": "Montrer seul",
-    "stageLabel": "Stage : faites-le glisser ou utilisez les flèches pour déplacer la caméra"
+    "stageLabel": "Stage : faites-le glisser ou utilisez les flèches pour déplacer la caméra",
+    "modelRow": "Modèle 3D",
+    "distanceLabel": "Distance entre les combattants",
+    "distanceClose": "Proches",
+    "distanceFar": "Éloignés"
   },
   "model": {
     "loadingPreview": "Chargement de l'aperçu 3D…",

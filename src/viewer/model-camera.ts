@@ -6,7 +6,7 @@
 // its own, mirroring background-composition.ts's "pure math in its own
 // module" split (.vibe/decisions/003).
 import type { BGCamera, StageData } from "../wasm/types.ts";
-import { GAME_VIEW } from "./background-camera.ts";
+import { GAME_VIEW } from "./game-view.ts";
 
 /** The values `stage` gives a model stage when `[Camera]` has no `fov`, `near` or `far` (bgdef.go DefaultFOV, DefaultNear, DefaultFar). */
 const DEFAULT_FOV_DEGREES = 40;
