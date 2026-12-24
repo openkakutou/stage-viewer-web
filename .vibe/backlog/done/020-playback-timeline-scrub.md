@@ -16,3 +16,6 @@ Nothing open. Speed (a quarter, a half, normal, double) and the kit's shortcut m
 - [x] Play/pause, single step and speed controls: Play, Pause, Step, Reset and a speed select of a quarter, a half, normal and double
 - [x] Scrubbing to tick N shows the layer state for that tick (2D and 3D; `tests/visual/bgctrl-playback.spec.ts`, `tests/visual/model-camera.spec.ts`)
 - [x] Keyboard shortcuts via the shared ShortcutManager: P, `.`, `,`, R, `=`, `-`, with the kit's panel (Shortcuts dialog); the timeline keeps the slider's own keys
+
+## Result (2026-12-24)
+v0.16.0 (the timeline, .ux decision 004) and v0.17.0 (speed, shortcuts, .ux decision 005).
