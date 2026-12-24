@@ -197,12 +197,15 @@ test("the layer rows and the Details section are reached and used with the keybo
     page.locator("wuik-tabs [role=tab][aria-selected=true]"),
   ).toHaveText("Layers");
 
-  // Tab: the section, the model's row, Hide, Show alone.
+  // Tab: the section, its help, the stage, the model's row, Hide, Show alone.
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-tab-panel");
   // The "?" beside the heading holds the section's sentence.
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-help-hint > button");
+  // The stage is beside the list now: one stop of its own, before the list.
+  await page.keyboard.press("Tab");
+  expect(await focusChain(page)).toBe("div");
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-list-row > button");
   await page.keyboard.press("Enter");

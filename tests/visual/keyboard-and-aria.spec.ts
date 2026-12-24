@@ -119,8 +119,8 @@ test("the Layers list takes a handful of Tab presses to cross, not three for eac
 }) => {
   await loadStage(page);
   const stops = await tabsToLeaveSection(page, "Layers");
-  // The panel, its help, the list (one stop), then the two actions of the row that is current.
-  expect(stops).toHaveLength(5);
+  // The panel, its help, the stage (one stop), the list (one stop), then the two actions of the row that is current.
+  expect(stops).toHaveLength(6);
   expect(stops.filter((stop) => stop.startsWith("wuik-list-row"))).toHaveLength(
     1,
   );
@@ -172,4 +172,54 @@ test("on a 390 px screen the toolbar takes two rows at most", async ({
   );
   // One row for the actions: their tops differ by a few pixels at most (a select is shorter than a button).
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(10);
+});
+
+test("the stage is beside the Layers list, so that choosing a layer outlines it in sight", async ({
+  page,
+}) => {
+  await loadStage(page);
+  await page.getByRole("tab", { name: "Layers" }).click();
+  const stage = page.locator(
+    ".layers-layout__stage .background-preview__stack",
+  );
+  const list = page.locator(".layers-layout__list");
+  await expect(stage).toBeVisible();
+  await expect(list).toBeVisible();
+  const stageBox = await stage.boundingBox();
+  const listBox = await list.boundingBox();
+  if (!stageBox || !listBox) throw new Error("no box");
+  expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(listBox.x + 1);
+  // Choosing a layer draws its outline on the stage the same moment, in sight.
+  await page.locator("wuik-list-row").nth(2).click();
+  await expect(page.locator("wuik-list-row").nth(2)).toHaveAttribute(
+    "selected",
+    "",
+  );
+  await expect(stage).toBeVisible();
+  // And back in the Preview the stage is where it was.
+  await page.getByRole("tab", { name: "Preview" }).click();
+  await expect(
+    page.locator(
+      ".workspace-shell__section-content--preview .background-preview__stack",
+    ),
+  ).toBeVisible();
+});
+
+test("on a 390 px screen the stage is above the Layers list, which scrolls on its own", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadStage(page);
+  await page.getByRole("tab", { name: "Layers" }).click();
+  const stage = page.locator(
+    ".layers-layout__stage .background-preview__stack",
+  );
+  const list = page.locator(".layers-layout__list");
+  await expect(stage).toBeVisible();
+  const stageBox = await stage.boundingBox();
+  const listBox = await list.boundingBox();
+  if (!stageBox || !listBox) throw new Error("no box");
+  expect(stageBox.y + stageBox.height).toBeLessThanOrEqual(listBox.y + 1);
+  expect(listBox.height).toBeGreaterThan(120);
+  expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(390);
 });

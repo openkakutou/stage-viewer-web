@@ -543,4 +543,98 @@ describe("renderWorkspaceShell", () => {
       expect(labelled("Reset").title).toBe("Reset (R)");
     });
   });
+
+  describe("the stage beside the Layers list", () => {
+    function modelOnlyStage(): StageLoaded {
+      const stageLoaded = loaded("Pokemon Gym");
+      stageLoaded.modelAssets = {
+        status: "success",
+        modelBytes: new Uint8Array([1]),
+        modelFileName: "m.glb",
+        environmentBytes: null,
+        environmentFileName: null,
+      };
+      return stageLoaded;
+    }
+    const fakeModel = () => ({
+      setPlaying: vi.fn(),
+      step: vi.fn(),
+      reset: vi.fn(),
+      setCamera: vi.fn(),
+      setVisible: vi.fn(),
+      setSpeed: vi.fn(),
+      seek: vi.fn(),
+      tick: vi.fn().mockReturnValue(0),
+      onTick: vi.fn(),
+      loopTicks: vi.fn().mockReturnValue(null),
+    });
+    function mountShell() {
+      const root = document.createElement("div");
+      document.body.appendChild(root);
+      renderWorkspaceShell(root, "1.2.3", modelOnlyStage(), {
+        previewOptions: {
+          renderModelPreview: vi.fn().mockReturnValue(fakeModel()),
+        },
+      });
+      return root;
+    }
+    const tab = (root: HTMLElement, index: number) =>
+      root
+        .querySelector("wuik-tabs")
+        ?.shadowRoot?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[
+        index
+      ] as HTMLButtonElement;
+    const areaIn = (root: HTMLElement, selector: string) =>
+      root.querySelector(`${selector} .background-preview__area`);
+
+    it("keeps the stage in the Preview until the Layers section is shown, and the list in its own column", () => {
+      const root = mountShell();
+      expect(
+        areaIn(root, ".workspace-shell__section-content--preview"),
+      ).not.toBeNull();
+      expect(areaIn(root, ".layers-layout__stage")).toBeNull();
+      expect(
+        root.querySelector(".layers-layout__list .background-preview__rows"),
+      ).not.toBeNull();
+    });
+
+    it("moves the stage next to the list when Layers is chosen, so choosing a layer outlines it in sight, and back when Preview is", () => {
+      const root = mountShell();
+      const area = areaIn(root, ".workspace-shell__section-content--preview");
+
+      tab(root, 1).click();
+      expect(areaIn(root, ".layers-layout__stage")).toBe(area);
+      expect(
+        areaIn(root, ".workspace-shell__section-content--preview"),
+      ).toBeNull();
+
+      tab(root, 0).click();
+      expect(areaIn(root, ".workspace-shell__section-content--preview")).toBe(
+        area,
+      );
+      expect(areaIn(root, ".layers-layout__stage")).toBeNull();
+    });
+
+    it("puts it back where it was in the Preview, before the timeline and the controls", () => {
+      const root = mountShell();
+      const panel = root.querySelector(".background-preview") as HTMLElement;
+      const before = [...panel.children].map((child) => child.className);
+      tab(root, 1).click();
+      tab(root, 0).click();
+      expect([...panel.children].map((child) => child.className)).toEqual(
+        before,
+      );
+    });
+
+    it("keeps the stage beside the list while the other sections are chosen and Layers is chosen again", () => {
+      const root = mountShell();
+      tab(root, 1).click();
+      tab(root, 2).click();
+      expect(
+        areaIn(root, ".workspace-shell__section-content--preview"),
+      ).not.toBeNull();
+      tab(root, 1).click();
+      expect(areaIn(root, ".layers-layout__stage")).not.toBeNull();
+    });
+  });
 });

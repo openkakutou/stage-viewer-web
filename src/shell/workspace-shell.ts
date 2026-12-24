@@ -277,6 +277,15 @@ export function renderWorkspaceShell(
   // is created first so the shell opens on it.
   const sections = SECTIONS.map((info) => createSection(tabs, info));
   const [preview, layers, details, files] = sections;
+  // The Layers section is the stage beside the list of its layers (above it
+  // on a narrow screen): choosing a layer outlines it where it can be seen.
+  // The stage itself is the Preview's, moved here while Layers is shown.
+  const layersStage = document.createElement("div");
+  layersStage.className = "layers-layout__stage";
+  const layersList = document.createElement("div");
+  layersList.className = "layers-layout__list";
+  layers.container.classList.add("layers-layout");
+  layers.container.append(layersStage, layersList);
 
   shell.appendChild(tabs);
   root.appendChild(shell);
@@ -298,8 +307,30 @@ export function renderWorkspaceShell(
   window.addEventListener("keydown", onKeydown);
   currentStopShortcuts = () => window.removeEventListener("keydown", onKeydown);
 
+  /** Where the stage's area sat in the Preview (a marker) while it is beside the Layers list. */
+  let borrowedStage: { area: HTMLElement; home: Comment } | undefined;
+
+  function lendStageToLayers(): void {
+    if (borrowedStage !== undefined) return;
+    const area = preview.container.querySelector<HTMLElement>(
+      ".background-preview__area",
+    );
+    if (area === null) return;
+    const home = document.createComment("stage");
+    area.replaceWith(home);
+    layersStage.appendChild(area);
+    borrowedStage = { area, home };
+  }
+
+  function returnStageToPreview(): void {
+    if (borrowedStage === undefined) return;
+    borrowedStage.home.replaceWith(borrowedStage.area);
+    borrowedStage = undefined;
+  }
+
   /** (Re)renders every section into its existing container for `next`. */
   function loadIntoSections(next: StageLoaded): void {
+    returnStageToPreview();
     currentLoaded = next;
     showStageName(next);
     previewActions = renderBackgroundPreview(
@@ -311,9 +342,10 @@ export function renderWorkspaceShell(
         shortcutManager: appShortcutManager,
         modelAssets: next.modelAssets,
         ...options.previewOptions,
-        layersRoot: layers.container,
+        layersRoot: layersList,
       },
     );
+    if (tabs.selectedIndex === sections.indexOf(layers)) lendStageToLayers();
     renderCharacteristicsPanel(details.container, next.stage);
     renderFilesPanel(files.container, next);
   }
@@ -342,6 +374,11 @@ export function renderWorkspaceShell(
   // already selected (`trigger`, kit 0.24).
   tabs.addEventListener("wuik-tab-change", (event) => {
     const detail = (event as CustomEvent<TabChangeDetail>).detail;
+    if (detail.panel === layers.panel) {
+      lendStageToLayers();
+    } else {
+      returnStageToPreview();
+    }
     if (detail.trigger === "activation") focusSectionHeading(detail.panel);
   });
   focusSectionHeading(preview.panel);

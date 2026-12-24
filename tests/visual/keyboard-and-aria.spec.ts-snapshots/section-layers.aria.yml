@@ -1,6 +1,7 @@
 - tabpanel "Layers":
   - heading "Layers" [level=1]
   - 'button "Help: Layers"': "?"
+  - 'group "Stage: drag it or use the arrow keys to move the camera"'
   - button /0 · normal · layer 0 · \(0, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
   - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone

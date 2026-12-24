@@ -247,6 +247,40 @@ wuik-app-shell {
   min-height: 0;
 }
 
+/* Layers: the stage beside the list (above it on a narrow screen), the list scrolling on its own. */
+.layers-layout {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+  gap: var(--wuik-space-4);
+  min-height: 0;
+}
+
+.layers-layout__stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.layers-layout__stage:empty {
+  display: none;
+}
+
+.layers-layout:has(.layers-layout__stage:empty) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.layers-layout__list {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.layers-layout .background-preview__rows {
+  max-width: none;
+}
+
 /* Preview: the stage takes every pixel the header and controls leave. */
 .workspace-shell__section-content--preview {
   overflow: hidden;
@@ -531,6 +565,16 @@ wuik-app-shell {
   /* The actions sit under the name, from the left, as one row. */
   .workspace-shell__actions {
     margin-left: 0;
+  }
+
+  /* The stage above the list: a box of its own shape, the list under it scrolling. */
+  .layers-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 45%) minmax(0, 1fr);
+  }
+
+  .layers-layout:has(.layers-layout__stage:empty) {
+    grid-template-rows: minmax(0, 1fr);
   }
 
   /* A layer's row takes the width, its two actions go under it. */

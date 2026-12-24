@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+### Changed
+
+- The Layers section shows the stage beside the list of layers (above it on a screen as narrow as a phone), so that choosing a layer outlines it in sight: it was in another section. It is the Preview's own stage, moved while Layers is shown (its camera, its keys and its state stay), and put back in the Preview when another section is chosen. The list scrolls on its own.
+
 ## [0.18.0] - 2026-12-24
 
 ### Added
@@ -180,7 +186,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.15.0...v0.16.0
