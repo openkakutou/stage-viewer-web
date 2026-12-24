@@ -77,14 +77,17 @@ export const INITIAL_PLAYBACK_STATE: PlaybackState = {
  * Advances playback state by `deltaMs` of real elapsed time, clamped to
  * `MAX_DELTA_MS`. Time-based (not "one call = one tick") so playback speed
  * stays correct regardless of the caller's actual callback cadence — see
- * .vibe/decisions/004-animated-bg-playback-design.md.
+ * .vibe/decisions/004-animated-bg-playback-design.md. `rate` is the playback
+ * speed (1 normal, 0.5 half): the gap is clamped first, so a backgrounded tab
+ * at double speed still goes no further than `MAX_DELTA_MS` allows.
  */
 export function advancePlayback(
   state: PlaybackState,
   deltaMs: number,
+  rate = 1,
 ): PlaybackState {
   const clampedDeltaMs = Math.min(Math.max(deltaMs, 0), MAX_DELTA_MS);
-  const deltaTicks = (clampedDeltaMs / 1000) * TICK_RATE_HZ;
+  const deltaTicks = (clampedDeltaMs / 1000) * TICK_RATE_HZ * rate;
   return { elapsedTicksExact: state.elapsedTicksExact + deltaTicks };
 }
 

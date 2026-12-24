@@ -46,6 +46,8 @@ A further block (backlog items 014, 024) covers the "overview"/"game window" vie
 
 ## Visual regression tests
 
+The screenshot comparisons are held to `maxDiffPixelRatio` 0.0002 (`playwright.config.ts`), not the shared preset's 2%: two runs of the same build in the pinned container differ by 0 pixels (measured with the ratio at 0), so a change that moves a few hundred pixels fails. A baseline is a screenshot of the stage's box alone, so the toolbar's version text (whose width changes with each release) is never in one; a spec that screenshots more must mask or fix the width of what changes with a release.
+
 Real browser rendering (composed background pixels, 3D model rendering) is checked with Playwright's screenshot comparison (`toHaveScreenshot()`), not the Vitest suite above — this is a separate suite/command from `npm test`, extending `web-ui-kit`'s shared visual-testing preset (`@openkakutou/web-ui-kit/testing/visual-preset`, see that repo's own `docs/testing.md`) for a fixed viewport, pinned locale, and default diff threshold, plus a helper that forces animations/transitions off and waits for fonts before a screenshot is taken.
 
 ```sh

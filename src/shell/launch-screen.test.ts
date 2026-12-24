@@ -20,6 +20,18 @@ describe("renderLaunchScreen", () => {
     ).toBe(true);
   });
 
+  it("keeps the theme switch and the language switcher on the first screen", () => {
+    const root = document.createElement("div");
+    renderLaunchScreen(root, { onLoaded: vi.fn() });
+
+    const themeSwitch = root.querySelector("wuik-theme-switch");
+    expect(themeSwitch?.getAttribute("storage-key")).toBe(
+      "stage-viewer-web-theme",
+    );
+    expect(themeSwitch?.hasAttribute("compact")).toBe(true);
+    expect(root.querySelector("wuik-locale-switcher")).not.toBeNull();
+  });
+
   it("lists one line per section, named as the section list names them", () => {
     const root = document.createElement("div");
     renderLaunchScreen(root, { onLoaded: vi.fn() });

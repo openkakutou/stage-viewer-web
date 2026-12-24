@@ -710,4 +710,23 @@ describe("renderModelPreview — camera, visibility and Step", () => {
 
     expect(control?.loopTicks()).toBe(60);
   });
+
+  it("plays the animations at the speed it is given: 100 ms is 6 ticks at 1, 3 at a half and 12 at double", async () => {
+    for (const [speed, ticks] of [
+      [1, 6],
+      [0.5, 3],
+      [2, 12],
+    ] as const) {
+      const { control, frame } = await mountMovable(bounds);
+      const heard: number[] = [];
+      control?.onTick((tick) => heard.push(tick));
+
+      control?.setSpeed(speed);
+      control?.setPlaying(true);
+      frame(1000);
+      frame(1100);
+
+      expect(heard).toEqual([ticks]);
+    }
+  });
 });

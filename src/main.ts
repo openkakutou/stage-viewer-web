@@ -4,6 +4,7 @@ import "./style.css";
 import { initAppI18n } from "./i18n/i18n.ts";
 import type { StageFolderInputOptions } from "./input/stage-file-input.ts";
 import { renderLaunchScreen } from "./shell/launch-screen.ts";
+import { startTheme } from "./shell/theme.ts";
 import { renderWorkspaceShell } from "./shell/workspace-shell.ts";
 import { appVersion } from "./version.ts";
 
@@ -33,6 +34,7 @@ export function renderApp(
 }
 
 async function mount(): Promise<void> {
+  startTheme();
   await initAppI18n();
   const app = document.querySelector<HTMLDivElement>("#app");
   if (app) {

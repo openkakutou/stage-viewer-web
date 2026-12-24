@@ -1,14 +1,15 @@
 // The launch screen: the one genuinely sequential step, loading the first
 // stage of the session. Full frame, no toolbar or section list (there is
-// nothing to navigate to yet); keeps the language switcher, since a
-// first-time user may not read the language the page opened in.
-import type { WuikLocaleSwitcherElement } from "@openkakutou/web-ui-kit";
+// nothing to navigate to yet); keeps the theme switch and the language
+// switcher, since a first-time user may not read the language the page opened
+// in, nor want its theme.
 import { getI18n, onLocaleChange, t } from "../i18n/i18n.ts";
 import {
   type StageFileInputViewOptions,
   renderStageFileInput,
 } from "../input/stage-file-input-view.ts";
 import { APP_TITLE, SECTIONS } from "./sections.ts";
+import { createThemeSwitch } from "./theme.ts";
 
 /** Same "torn down at the top of every call" shape as every other screen's locale subscription. */
 let currentUnsubscribeLocaleChange: (() => void) | undefined;
@@ -32,9 +33,7 @@ export function renderLaunchScreen(
   const frame = document.createElement("div");
   frame.className = "launch-screen";
 
-  const localeSwitcher = document.createElement(
-    "wuik-locale-switcher",
-  ) as unknown as WuikLocaleSwitcherElement;
+  const localeSwitcher = document.createElement("wuik-locale-switcher");
   localeSwitcher.className = "launch-screen__locale";
   localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
   localeSwitcher.i18n = getI18n();
@@ -82,7 +81,10 @@ export function renderLaunchScreen(
   renderFeatures();
 
   card.append(header, input, features);
-  frame.append(localeSwitcher, card);
+  const tools = document.createElement("div");
+  tools.className = "launch-screen__tools";
+  tools.append(createThemeSwitch(), localeSwitcher);
+  frame.append(tools, card);
   root.appendChild(frame);
 
   currentUnsubscribeLocaleChange = onLocaleChange(() => {

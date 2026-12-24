@@ -1,13 +1,17 @@
 // The row of controls under the stage: play or pause, step, reset, and the
 // choice between the game window and the overview. Builds the DOM and
 // reports what the user asked for; the preview owns what each does.
+import type { ShortcutManager } from "@openkakutou/web-ui-kit";
 import { t } from "../i18n/i18n.ts";
+import { formatShortcutTitle } from "../shortcuts/shortcut-label.ts";
 import type { ViewMode } from "./camera-controller.ts";
 
 export type { ViewMode };
 
 export interface TransportControls {
   element: HTMLElement;
+  /** Stops following the shortcut manager's changes (the manager outlives the preview). */
+  dispose: () => void;
   /** Shows the play or pause label, and turns Step off while playing. */
   showPlaying: (playing: boolean) => void;
 }
@@ -32,6 +36,7 @@ function button(label: () => string): HTMLElement {
 export function buildTransportControls(
   options: TransportOptions,
   localeRefreshers: Array<() => void>,
+  shortcuts?: ShortcutManager,
 ): TransportControls {
   let playing = false;
   const element = document.createElement("wuik-toolbar");
@@ -49,19 +54,43 @@ export function buildTransportControls(
   const reset = button(resetLabel);
   reset.addEventListener("click", options.onReset);
 
+  // Each button says its key: a tooltip and `aria-keyshortcuts`, live.
+  const showKeys = (): void => {
+    if (shortcuts === undefined) return;
+    const keyed: Array<[HTMLElement, string, string]> = [
+      [play, "play-pause", playLabel()],
+      [step, "step", stepLabel()],
+      [reset, "reset", resetLabel()],
+    ];
+    for (const [button, actionId, label] of keyed) {
+      const key = shortcuts.getBinding(actionId);
+      button.title = formatShortcutTitle(label, key);
+      if (key === undefined) {
+        button.removeAttribute("aria-keyshortcuts");
+      } else {
+        button.setAttribute("aria-keyshortcuts", key);
+      }
+    }
+  };
+  showKeys();
+  shortcuts?.addEventListener("change", showKeys);
+
   localeRefreshers.push(() => {
     play.textContent = playLabel();
     step.textContent = stepLabel();
     reset.textContent = resetLabel();
+    showKeys();
   });
   element.append(play, step, reset);
 
   return {
     element,
+    dispose: () => shortcuts?.removeEventListener("change", showKeys),
     showPlaying(next) {
       playing = next;
       play.textContent = playLabel();
       step.toggleAttribute("disabled", next);
+      showKeys();
     },
   };
 }
@@ -97,8 +126,46 @@ export function buildViewModeSelect(
   return select;
 }
 
-/** The slider's steps from close (0) to far (`DISTANCE_STEPS`): a whole number reads in the percent the kit shows. */
-export const DISTANCE_STEPS = 100;
+/** The playback speeds, as the clock's multiplier: a quarter, a half, normal, double. */
+export const SPEEDS = [0.25, 0.5, 1, 2] as const;
+export type Speed = (typeof SPEEDS)[number];
+
+const SPEED_TEXT: Record<Speed, string> = {
+  0.25: "¼×",
+  0.5: "½×",
+  1: "1×",
+  2: "2×",
+};
+
+/** The playback speed: a labelled `<wuik-select>` of the four speeds, re-translated in place on a locale change. */
+export function buildSpeedSelect(
+  initial: Speed,
+  onChange: (next: Speed) => void,
+  localeRefreshers: Array<() => void>,
+): HTMLElement {
+  const select = document.createElement("wuik-select");
+  select.className = "background-preview__speed";
+  select.setAttribute("value", String(initial));
+  select.setAttribute("label", t("background.speedLabel", "Speed"));
+  for (const speed of SPEEDS) {
+    const option = document.createElement("option");
+    option.value = String(speed);
+    option.textContent = SPEED_TEXT[speed];
+    select.appendChild(option);
+  }
+  select.addEventListener("wuik-change", (event) => {
+    const next = Number((event as CustomEvent<{ value: string }>).detail.value);
+    const speed = SPEEDS.find((candidate) => candidate === next);
+    if (speed !== undefined) onChange(speed);
+  });
+  localeRefreshers.push(() => {
+    select.setAttribute("label", t("background.speedLabel", "Speed"));
+  });
+  return select;
+}
+
+/** The slider's steps from close (0) to far (`DISTANCE_STEPS`): fine enough that the round start's 140 pixels read as 140. */
+export const DISTANCE_STEPS = 1000;
 
 export interface DistanceControl {
   element: HTMLElement;
@@ -124,10 +191,7 @@ export function buildDistanceControl(
   element.className = "background-preview__distance";
   const caption = document.createElement("span");
   caption.className = "background-preview__distance-caption";
-  // The kit does not export the slider's class: only `formatValue` is used from it.
-  const slider = document.createElement("wuik-slider") as HTMLElement & {
-    formatValue: ((value: number) => string) | null;
-  };
+  const slider = document.createElement("wuik-slider");
   slider.setAttribute("min", "0");
   slider.setAttribute("max", String(DISTANCE_STEPS));
   slider.setAttribute("step", "1");

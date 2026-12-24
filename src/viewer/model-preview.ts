@@ -49,6 +49,8 @@ export interface ModelPreviewControl {
   setPlaying(playing: boolean): void;
   /** Plays the animations one 1/60 s step, once. */
   step(): void;
+  /** How fast the animations play: 1 is 60 ticks a second, 0.5 half of it. */
+  setSpeed(rate: number): void;
   /** Goes to tick `ticks` of the animations as that many steps from the first do. */
   seek(ticks: number): void;
   /** The tick the animations are at. */
@@ -324,6 +326,7 @@ export function renderModelPreview(
   let lastFrameTime: number | null = null;
   let pendingTicks = 0;
   let modelTick = 0;
+  let speed = 1;
   let tickListener: ((tick: number) => void) | null = null;
   function notifyTick(): void {
     tickListener?.(modelTick);
@@ -383,7 +386,9 @@ export function renderModelPreview(
     const elapsed = lastFrameTime === null ? 0 : timestamp - lastFrameTime;
     lastFrameTime = timestamp;
     pendingTicks +=
-      (Math.min(Math.max(elapsed, 0), MAX_FRAME_MS) / 1000) * TICKS_PER_SECOND;
+      (Math.min(Math.max(elapsed, 0), MAX_FRAME_MS) / 1000) *
+      TICKS_PER_SECOND *
+      speed;
     let played = false;
     while (pendingTicks >= 1) {
       prepared.step();
@@ -428,6 +433,9 @@ export function renderModelPreview(
       modelTick += 1;
       notifyTick();
       requestRender();
+    },
+    setSpeed(rate) {
+      speed = rate;
     },
     seek(ticks) {
       pendingTicks = 0;

@@ -60,7 +60,8 @@
     "distanceLabel": "Distance entre les combattants",
     "distanceClose": "Proches",
     "distancePixels": "{{distance}} px",
-    "distanceFar": "Éloignés"
+    "distanceFar": "Éloignés",
+    "speedLabel": "Vitesse"
   },
   "model": {
     "loadingPreview": "Chargement de l'aperçu 3D…",
@@ -90,7 +91,9 @@
     "openStage": "Ouvrir un autre stage…",
     "openDialog": {
       "heading": "Ouvrir un autre stage"
-    }
+    },
+    "helpLabel": "Aide : {{section}}",
+    "shortcuts": "Raccourcis"
   },
   "launchScreen": {
     "intro": "Voyez un stage MUGEN ou Ikemen GO comme un match le montre, déplacez sa caméra, jouez ses animations et inspectez ses calques.",
@@ -118,5 +121,16 @@
     "noLoop": "Pas de boucle",
     "groups": "Groupes de contrôleurs ({{count}})",
     "lane": "{{name}} : contrôleurs aux ticks {{ticks}}"
+  },
+  "shortcuts": {
+    "heading": "Raccourcis clavier",
+    "action": {
+      "playPause": "Lecture ou pause",
+      "step": "Avancer d’un tick",
+      "stepBack": "Reculer d’un tick",
+      "reset": "Recommencer",
+      "zoomIn": "Zoom avant (les combattants plus proches)",
+      "zoomOut": "Zoom arrière (les combattants plus éloignés)"
+    }
   }
 }

@@ -10,22 +10,26 @@
 // successful load replaces anything. `<wuik-tabs>` has no API to relabel or
 // reselect a tab, so a load re-renders each section into its existing
 // container and never recreates the tabs.
-import type {
-  TabChangeDetail,
-  WuikLocaleSwitcherElement,
-} from "@openkakutou/web-ui-kit";
+import type { TabChangeDetail } from "@openkakutou/web-ui-kit";
 import { getI18n, onLocaleChange, t } from "../i18n/i18n.ts";
 import {
   type StageLoaded,
   renderStageFileInput,
 } from "../input/stage-file-input-view.ts";
+import { appShortcutManager } from "../shortcuts/app-shortcut-manager.ts";
+import {
+  handleAppShortcutKeydown,
+  registerAppShortcuts,
+} from "../shortcuts/app-shortcuts.ts";
 import {
   type BackgroundPreviewOptions,
+  type PreviewActions,
   renderBackgroundPreview,
 } from "../viewer/background-preview.ts";
 import { renderCharacteristicsPanel } from "../viewer/characteristics-panel.ts";
 import { renderFilesPanel } from "../viewer/files-panel.ts";
 import { APP_TITLE, SECTIONS, type SectionInfo } from "./sections.ts";
+import { createThemeSwitch } from "./theme.ts";
 
 // The kit's own `<wuik-app-shell>` restacks at this width; the section list
 // turns into a horizontal strip at the same point (a media query for
@@ -44,6 +48,8 @@ interface Section {
   /** The `<wuik-tab-panel>` itself, what `<wuik-tabs>` toggles `hidden` on. */
   panel: HTMLElement;
   header: HTMLElement;
+  /** The "?" beside the heading, holding the section's sentence. */
+  hint: HTMLElement;
   /** The plain container the section's own render function owns. */
   container: HTMLElement;
 }
@@ -56,14 +62,28 @@ function createSection(tabs: HTMLElement, info: SectionInfo): Section {
   const header = document.createElement("wuik-section-header");
   header.className = "workspace-shell__section-header";
   header.setAttribute("heading", t(info.labelKey, info.labelDefault));
-  header.setAttribute("description", t(info.helpKey, info.helpDefault));
+  // The sentence is a help hint beside the heading, so the header is one line.
+  const hint = document.createElement("wuik-help-hint");
+  hint.slot = "help";
+  header.appendChild(hint);
+  showHint(hint, info);
 
   const container = document.createElement("div");
   container.className = `workspace-shell__section-content workspace-shell__section-content--${info.id}`;
   panel.append(header, container);
 
   tabs.appendChild(panel);
-  return { info, panel, header, container };
+  return { info, panel, header, hint, container };
+}
+
+function showHint(hint: HTMLElement, info: SectionInfo): void {
+  hint.setAttribute(
+    "label",
+    t("shell.helpLabel", "Help: {{section}}", {
+      section: t(info.labelKey, info.labelDefault),
+    }),
+  );
+  hint.textContent = t(info.helpKey, info.helpDefault);
 }
 
 /** Rewrites each section's heading, help and rendered tab button text in place (the kit has no relabel API). */
@@ -74,10 +94,7 @@ function retranslateSections(tabs: HTMLElement, sections: Section[]): void {
     const label = t(section.info.labelKey, section.info.labelDefault);
     section.panel.setAttribute("label", label);
     section.header.setAttribute("heading", label);
-    section.header.setAttribute(
-      "description",
-      t(section.info.helpKey, section.info.helpDefault),
-    );
+    showHint(section.hint, section.info);
     const button = tabButtons?.[index];
     if (button) button.textContent = label;
   });
@@ -118,6 +135,7 @@ function stageDisplayName(loaded: StageLoaded): string {
 // the page.
 let currentUnsubscribeLocaleChange: (() => void) | undefined;
 let currentStopFollowingViewport: (() => void) | undefined;
+let currentStopShortcuts: (() => void) | undefined;
 
 /** Renders the workspace shell into `root`, replacing its previous content. */
 export function renderWorkspaceShell(
@@ -130,6 +148,8 @@ export function renderWorkspaceShell(
   currentUnsubscribeLocaleChange = undefined;
   currentStopFollowingViewport?.();
   currentStopFollowingViewport = undefined;
+  currentStopShortcuts?.();
+  currentStopShortcuts = undefined;
   root.replaceChildren();
 
   const shell = document.createElement("wuik-app-shell");
@@ -176,14 +196,43 @@ export function renderWorkspaceShell(
   const openInputContainer = document.createElement("div");
   openDialog.append(openHeading, openInputContainer);
 
-  const localeSwitcher = document.createElement(
-    "wuik-locale-switcher",
-  ) as unknown as WuikLocaleSwitcherElement;
+  const localeSwitcher = document.createElement("wuik-locale-switcher");
   localeSwitcher.className = "locale-switcher";
   localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
   localeSwitcher.i18n = getI18n();
 
-  actions.append(openButton, openDialog, localeSwitcher);
+  // The keyboard shortcuts: a button opening the kit's panel (it lists and
+  // rebinds them), in a dialog as `lifebar-editor` does.
+  const shortcutsButton = document.createElement("wuik-button");
+  shortcutsButton.setAttribute("variant", "secondary");
+  shortcutsButton.dataset.action = "shortcuts";
+  const shortcutsDialog = document.createElement("wuik-dialog");
+  shortcutsDialog.className = "workspace-shell__shortcuts-dialog";
+  const shortcutsHeading = document.createElement("span");
+  shortcutsHeading.slot = "heading";
+  const shortcutsPanel = document.createElement("wuik-shortcuts-panel");
+  // The actions are named in the language now in use (they were registered
+  // when the module loaded, before the language was known).
+  registerAppShortcuts(appShortcutManager);
+  shortcutsPanel.manager = appShortcutManager;
+  shortcutsDialog.append(shortcutsHeading, shortcutsPanel);
+  function showShortcutsText(): void {
+    shortcutsButton.textContent = t("shell.shortcuts", "Shortcuts");
+    shortcutsHeading.textContent = t("shortcuts.heading", "Keyboard shortcuts");
+  }
+  showShortcutsText();
+  shortcutsButton.addEventListener("click", () => {
+    shortcutsDialog.toggleAttribute("open", true);
+  });
+
+  actions.append(
+    openButton,
+    openDialog,
+    shortcutsButton,
+    shortcutsDialog,
+    createThemeSwitch(),
+    localeSwitcher,
+  );
   toolbarRow.append(brand, stageName, actions);
   toolbar.appendChild(toolbarRow);
   shell.appendChild(toolbar);
@@ -202,17 +251,38 @@ export function renderWorkspaceShell(
   root.appendChild(shell);
 
   let currentLoaded = loaded;
+  // What the keys do: the preview's own buttons, reached from anywhere on the
+  // page, the keys the page and its controls use being left to them.
+  let previewActions: PreviewActions | undefined;
+  const onKeydown = (event: KeyboardEvent): void => {
+    handleAppShortcutKeydown(event, appShortcutManager, {
+      onPlayPause: () => previewActions?.togglePlay(),
+      onStep: () => previewActions?.step(),
+      onStepBack: () => previewActions?.stepBack(),
+      onReset: () => previewActions?.reset(),
+      onZoomIn: () => previewActions?.zoomIn(),
+      onZoomOut: () => previewActions?.zoomOut(),
+    });
+  };
+  window.addEventListener("keydown", onKeydown);
+  currentStopShortcuts = () => window.removeEventListener("keydown", onKeydown);
 
   /** (Re)renders every section into its existing container for `next`. */
   function loadIntoSections(next: StageLoaded): void {
     currentLoaded = next;
     showStageName(next);
-    renderBackgroundPreview(preview.container, next.stage, next.sffBytes, {
-      bridgeOptions: options.bridgeOptions,
-      modelAssets: next.modelAssets,
-      ...options.previewOptions,
-      layersRoot: layers.container,
-    });
+    previewActions = renderBackgroundPreview(
+      preview.container,
+      next.stage,
+      next.sffBytes,
+      {
+        bridgeOptions: options.bridgeOptions,
+        shortcutManager: appShortcutManager,
+        modelAssets: next.modelAssets,
+        ...options.previewOptions,
+        layersRoot: layers.container,
+      },
+    );
     renderCharacteristicsPanel(details.container, next.stage);
     renderFilesPanel(files.container, next);
   }
@@ -249,6 +319,10 @@ export function renderWorkspaceShell(
     localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
     retranslateSections(tabs, sections);
     openButton.textContent = t("shell.openStage", "Open another stage…");
+    // The actions' names follow the language; their keys stay.
+    registerAppShortcuts(appShortcutManager);
+    shortcutsPanel.manager = appShortcutManager;
+    showShortcutsText();
     openHeading.textContent = t(
       "shell.openDialog.heading",
       "Open another stage",

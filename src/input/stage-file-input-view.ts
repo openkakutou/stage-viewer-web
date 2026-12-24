@@ -8,7 +8,6 @@
 // The currently-displayed status/error text is kept as a small unformatted
 // `StatusDescriptor`, so a live locale change (see .vibe/decisions/006) can
 // re-format it without re-running the load that produced it.
-import type { WuikFileDropZoneElement } from "@openkakutou/web-ui-kit";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { GatheredFile } from "./folder-entries.ts";
 import {
@@ -176,9 +175,7 @@ export function renderStageFileInput(
   const hint = document.createElement("span");
   hint.className = "stage-file-input__hint";
 
-  const dropZone = document.createElement(
-    "wuik-file-drop-zone",
-  ) as unknown as WuikFileDropZoneElement;
+  const dropZone = document.createElement("wuik-file-drop-zone");
   dropZone.className = "stage-file-input__dropzone";
   dropZone.setAttribute("directory", "");
   dropZone.append(label, hint);

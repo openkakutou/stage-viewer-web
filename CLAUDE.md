@@ -34,24 +34,28 @@ Every feature and fix touching MUGEN/Ikemen GO formats or behavior must be compa
 
 ## Architecture
 
-Early scaffold stage — only the build setup and an entry point exist so far.
+Shipped (v0.16.0): a launch screen (folder drop zone, theme switch, language), then a workspace of a toolbar (stage name, "Open another stage…", keyboard shortcuts, theme, language) and four sections: Preview, Layers, Details, Files. The preview draws the stage as a match shows it (2D layers placed by the `stage` module, a 3D model drawn as Ikemen GO draws it), with a camera, a timeline, playback speed, the fighters' distance and keyboard shortcuts. Backlog items and decisions are the history; `docs/architecture.md` is the long form.
 
 ```
 stage-viewer-web/
-├── index.html        # Vite entry HTML
+├── index.html           # Vite entry HTML
 ├── src/
-│   ├── main.ts        # app entry point
-│   ├── version.ts      # app version constant
-│   └── version.test.ts # placeholder test
-├── vite.config.ts     # Vite + Vitest config
-├── tsconfig.json
-└── biome.json         # lint/format config
+│   ├── main.ts          # entry point: theme, i18n, launch screen -> workspace
+│   ├── version.ts       # app version, read from package.json
+│   ├── style.css        # the app's own styles, on the kit's tokens
+│   ├── i18n/            # en.json, fr.json, the app's `t()` wrapper
+│   ├── input/           # folder gathering, .def and sprite sheet / model resolution
+│   ├── shell/           # launch screen, workspace shell (toolbar, sections), theme
+│   ├── shortcuts/       # the kit's ShortcutManager: this app's actions and keys
+│   ├── viewer/          # preview, camera, timeline, layers, 3D model, panels (pure math in its own modules)
+│   └── wasm/            # bridge to the `stage` WASM module, typed results
+├── scripts/             # download-wasm.mjs
+├── tests/visual/        # Playwright specs and baselines (the pinned container only)
+├── docs/                # architecture, blending, development, testing
+├── public/wasm/         # the downloaded .wasm + wasm_exec.js (gitignored, see below)
+├── vite.config.ts, tsconfig.json, biome.json, playwright.config.ts
+└── .ux/  .vibe/         # screens and decisions of the interface; backlog, decisions, codebase index
 ```
-
-Planned, as features land (not yet present):
-- `src/wasm/` — bridge to the `stage` WASM module (load, call bindings, adapt results to TS types), mirroring `character-viewer-web`'s `src/wasm/bridge.ts` pattern
-- `src/viewer/` — stage file input, characteristics panel, BG element/layer browser, background preview renderer, animated BG playback preview
-- `public/wasm/` — the built/downloaded `.wasm` + `wasm_exec.js` (gitignored, see below)
 
 <!-- The import below loads the compact codebase map into every session. It is maintained by /vibe:sync; details (modules/, models.md, glossary.md) stay on-demand. -->
 @.vibe/index.md

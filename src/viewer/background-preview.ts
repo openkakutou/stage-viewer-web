@@ -1,3 +1,4 @@
+import type { ShortcutManager } from "@openkakutou/web-ui-kit";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
 import {
@@ -73,13 +74,29 @@ import {
 import {
   DISTANCE_STEPS,
   buildDistanceControl,
+  buildSpeedSelect,
   buildTransportControls,
   buildViewModeSelect,
 } from "./preview-controls.ts";
 import { type Timeline, buildTimeline } from "./timeline-view.ts";
 import { stageLoopTicks } from "./timeline.ts";
 
+/** What the keyboard shortcuts do to a mounted preview: what its buttons and sliders do. */
+export interface PreviewActions {
+  togglePlay(): void;
+  step(): void;
+  /** One tick back (the timeline's jump), never before tick 0. */
+  stepBack(): void;
+  reset(): void;
+  /** The fighters closer: a stage that zooms goes 5% of the slider towards "Close". */
+  zoomIn(): void;
+  /** The fighters farther. */
+  zoomOut(): void;
+}
+
 export interface BackgroundPreviewOptions {
+  /** Where the keys of Play, Step and Reset come from, to show them on the buttons; none shows none. */
+  shortcutManager?: ShortcutManager;
   /** Decodes sprite sheet metadata via the WASM bridge. Defaults to the real bridge; injectable for testing. */
   loadSpriteSheet?: typeof defaultLoadSpriteSheet;
   /** Decodes sprite pixels via the WASM bridge. Defaults to the real bridge; injectable for testing. */
@@ -177,7 +194,7 @@ export function renderBackgroundPreview(
   stage: StageData | null,
   sffBytes: Uint8Array | null,
   options: BackgroundPreviewOptions = {},
-): void {
+): PreviewActions | undefined {
   stopPlaybackByRoot.get(root)?.();
   stopPlaybackByRoot.delete(root);
 
@@ -317,8 +334,37 @@ export function renderBackgroundPreview(
     return Math.round(Math.min(1, distance / farthest) * DISTANCE_STEPS);
   }
 
-  /** The view choice and, for a stage that zooms, the fighters' distance: appended to `controls`. Returns what puts them back in line with the camera. */
+  // How fast it plays: the playback clock's multiplier.
+  let speed = 1;
+  // A zoom key moves the slider by 5% of its length.
+  const ZOOM_KEY_STEPS = DISTANCE_STEPS / 20;
+  let syncStageControls: () => void = () => {};
+
+  /** Moves the fighters' distance by `direction` (1 farther, -1 closer) times 5% of the slider: the zoom keys. */
+  function zoomBy(direction: 1 | -1): void {
+    if (!camera.zoomEnabled() || farthest <= 0) return;
+    if (camera.viewMode() !== "game-window") return;
+    const at = stepOfDistance(camera.fightersDistance() ?? START_DISTANCE);
+    const next = Math.min(
+      DISTANCE_STEPS,
+      Math.max(0, at + direction * ZOOM_KEY_STEPS),
+    );
+    camera.setFightersDistance((farthest * next) / DISTANCE_STEPS);
+    syncStageControls();
+  }
+
+  /** The speed, the view choice and, for a stage that zooms, the fighters' distance: appended to `controls`. Returns what puts them back in line with the camera. */
   function appendCameraControls(controls: HTMLElement): () => void {
+    controls.appendChild(
+      buildSpeedSelect(
+        1,
+        (next) => {
+          speed = next;
+          modelControl?.setSpeed(next);
+        },
+        localeRefreshers,
+      ),
+    );
     const viewModeSelect = buildViewModeSelect(
       camera.viewMode(),
       (next) => {
@@ -342,11 +388,12 @@ export function renderBackgroundPreview(
       distance.setVisible(camera.viewMode() === "game-window");
     }
     syncCameraControls();
-    return () => {
+    syncStageControls = () => {
       const at = camera.fightersDistance() ?? START_DISTANCE;
       distance.setStep(stepOfDistance(at));
       viewModeSelect.setAttribute("value", camera.viewMode());
     };
+    return syncStageControls;
   }
 
   const elements = loadedStage.elements ?? [];
@@ -415,21 +462,24 @@ export function renderBackgroundPreview(
     modelControl?.onTick((tick) => modelTimeline.show(tick));
 
     let modelPlaying = false;
+    const togglePlayingModel = (): void => {
+      modelPlaying = !modelPlaying;
+      modelControl?.setPlaying(modelPlaying);
+      modelTransport.showPlaying(modelPlaying);
+    };
+    const resetModel = (): void => {
+      camera.reset();
+      modelControl?.reset();
+      syncCameraControls();
+    };
     const modelTransport = buildTransportControls(
       {
-        onTogglePlay: () => {
-          modelPlaying = !modelPlaying;
-          modelControl?.setPlaying(modelPlaying);
-          modelTransport.showPlaying(modelPlaying);
-        },
+        onTogglePlay: togglePlayingModel,
         onStep: () => modelControl?.step(),
-        onReset: () => {
-          camera.reset();
-          modelControl?.reset();
-          syncCameraControls();
-        },
+        onReset: resetModel,
       },
       localeRefreshers,
+      options.shortcutManager,
     );
     const syncCameraControls = appendCameraControls(modelTransport.element);
 
@@ -457,8 +507,19 @@ export function renderBackgroundPreview(
     stopPlaybackByRoot.set(root, () => {
       disposeModelLayer();
       unsubscribeLocale();
+      modelTransport.dispose();
     });
-    return;
+    return {
+      togglePlay: togglePlayingModel,
+      step: () => modelControl?.step(),
+      stepBack: () => {
+        if (modelControl)
+          modelControl.seek(Math.max(0, modelControl.tick() - 1));
+      },
+      reset: resetModel,
+      zoomIn: () => zoomBy(-1),
+      zoomOut: () => zoomBy(1),
+    };
   }
 
   const loadSpriteSheetFn = options.loadSpriteSheet ?? defaultLoadSpriteSheet;
@@ -698,7 +759,7 @@ export function renderBackgroundPreview(
     const deltaMs =
       lastFrameTimestamp === null ? 0 : timestamp - lastFrameTimestamp;
     lastFrameTimestamp = timestamp;
-    playbackState = advancePlayback(playbackState, deltaMs);
+    playbackState = advancePlayback(playbackState, deltaMs, speed);
 
     await redrawAtCurrentTick();
 
@@ -744,39 +805,42 @@ export function renderBackgroundPreview(
   }
 
   let syncCameraControls: () => void = () => {};
+  function togglePlay(): void {
+    isPlaying = !isPlaying;
+    modelControl?.setPlaying(isPlaying);
+    transport.showPlaying(isPlaying);
+    if (isPlaying) {
+      // Reset so a resume never counts the paused wall-clock gap as elapsed
+      // playback time — the very next tick's own delta is treated as 0.
+      lastFrameTimestamp = null;
+      rafHandle = requestAnimationFrameFn((t) => void tick(t));
+    } else if (rafHandle !== null) {
+      cancelAnimationFrameFn(rafHandle);
+      rafHandle = null;
+    }
+  }
+
+  function stepOnce(): void {
+    playbackState = stepPlayback(playbackState);
+    modelControl?.step();
+    void redrawAtCurrentTick();
+  }
+
+  function resetPlayback(): void {
+    playbackState = INITIAL_PLAYBACK_STATE;
+    modelControl?.reset();
+    // The next tick while playing measures its delta from the reset, not
+    // from the frame drawn before it.
+    lastFrameTimestamp = null;
+    // Puts the camera back too, which draws again.
+    camera.reset();
+    syncCameraControls();
+  }
+
   const transport = buildTransportControls(
-    {
-      onTogglePlay: () => {
-        isPlaying = !isPlaying;
-        modelControl?.setPlaying(isPlaying);
-        transport.showPlaying(isPlaying);
-        if (isPlaying) {
-          // Reset so a resume never counts the paused wall-clock gap as elapsed
-          // playback time — the very next tick's own delta is treated as 0.
-          lastFrameTimestamp = null;
-          rafHandle = requestAnimationFrameFn((t) => void tick(t));
-        } else if (rafHandle !== null) {
-          cancelAnimationFrameFn(rafHandle);
-          rafHandle = null;
-        }
-      },
-      onStep: () => {
-        playbackState = stepPlayback(playbackState);
-        modelControl?.step();
-        void redrawAtCurrentTick();
-      },
-      onReset: () => {
-        playbackState = INITIAL_PLAYBACK_STATE;
-        modelControl?.reset();
-        // The next tick while playing measures its delta from the reset, not
-        // from the frame drawn before it.
-        lastFrameTimestamp = null;
-        // Puts the camera back too, which draws again.
-        camera.reset();
-        syncCameraControls();
-      },
-    },
+    { onTogglePlay: togglePlay, onStep: stepOnce, onReset: resetPlayback },
     localeRefreshers,
+    options.shortcutManager,
   );
 
   onCameraChange = () => {
@@ -803,6 +867,7 @@ export function renderBackgroundPreview(
     rafHandle = null;
     disposeModelLayer();
     unsubscribeLocale();
+    transport.dispose();
     closed = true;
     if (stageHandle !== null) {
       void closeHandle(stageHandle);
@@ -909,4 +974,14 @@ export function renderBackgroundPreview(
       // instead of leaving the screen stuck on "Decoding sprites…" forever.
       finish(null, []);
     });
+
+  return {
+    togglePlay,
+    step: stepOnce,
+    stepBack: () =>
+      seekTo(Math.max(0, Math.floor(playbackState.elapsedTicksExact) - 1)),
+    reset: resetPlayback,
+    zoomIn: () => zoomBy(-1),
+    zoomOut: () => zoomBy(1),
+  };
 }

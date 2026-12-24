@@ -277,4 +277,187 @@ describe("renderWorkspaceShell", () => {
     );
     await instance.changeLanguage("en");
   });
+
+  it("has the kit's theme switch beside the language, compact, remembered under this app's own key", () => {
+    const root = document.createElement("div");
+    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+
+    const actions = root.querySelector(
+      ".workspace-shell__actions",
+    ) as HTMLElement;
+    const themeSwitch = actions.querySelector("wuik-theme-switch");
+    expect(themeSwitch?.getAttribute("storage-key")).toBe(
+      "stage-viewer-web-theme",
+    );
+    expect(themeSwitch?.hasAttribute("compact")).toBe(true);
+    const order = Array.from(actions.children).map((el) =>
+      el.tagName.toLowerCase(),
+    );
+    expect(order.indexOf("wuik-theme-switch")).toBeLessThan(
+      order.indexOf("wuik-locale-switcher"),
+    );
+  });
+
+  it("opens each section on its heading alone, its sentence in a help hint beside it", () => {
+    const root = document.createElement("div");
+    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+
+    const header = root.querySelector("wuik-section-header") as HTMLElement;
+    const hint = header.querySelector('wuik-help-hint[slot="help"]');
+    expect(header.hasAttribute("description")).toBe(false);
+    expect(header.getAttribute("heading")).toBe("Preview");
+    expect(hint?.textContent).toContain("The stage as a match shows it.");
+    expect(hint?.getAttribute("label")).toBe("Help: Preview");
+    expect(
+      root.querySelectorAll("wuik-section-header wuik-help-hint"),
+    ).toHaveLength(4);
+  });
+
+  it("has a Shortcuts button that opens the kit's panel listing the six actions with their keys", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+
+    const button = root.querySelector(
+      '[data-action="shortcuts"]',
+    ) as HTMLElement;
+    const dialog = root.querySelector(
+      ".workspace-shell__shortcuts-dialog",
+    ) as HTMLElement;
+    expect(button.textContent).toBe("Shortcuts");
+    expect(dialog.hasAttribute("open")).toBe(false);
+    button.click();
+
+    expect(dialog.hasAttribute("open")).toBe(true);
+    const panel = dialog.querySelector(
+      "wuik-shortcuts-panel",
+    ) as HTMLElement & {
+      manager?: { list(): Array<{ id: string; key: string }> };
+    };
+    expect(panel.manager?.list().map((b) => [b.id, b.key])).toEqual([
+      ["play-pause", "P"],
+      ["step", "."],
+      ["step-back", ","],
+      ["reset", "R"],
+      ["zoom-in", "="],
+      ["zoom-out", "-"],
+    ]);
+  });
+
+  it("names the shortcuts' actions in the language in use when the workspace opens, and again when it changes", async () => {
+    const instance = await initAppI18n();
+    await instance.changeLanguage("fr");
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    const panel = root.querySelector("wuik-shortcuts-panel") as HTMLElement & {
+      manager?: { list(): Array<{ label: string }> };
+    };
+
+    expect(panel.manager?.list().map((b) => b.label)).toEqual([
+      "Lecture ou pause",
+      "Avancer d’un tick",
+      "Reculer d’un tick",
+      "Recommencer",
+      "Zoom avant (les combattants plus proches)",
+      "Zoom arrière (les combattants plus éloignés)",
+    ]);
+    await instance.changeLanguage("en");
+    expect(panel.manager?.list()[0]?.label).toBe("Play or pause");
+  });
+
+  describe("the keyboard shortcuts", () => {
+    function control() {
+      return {
+        setPlaying: vi.fn(),
+        step: vi.fn(),
+        reset: vi.fn(),
+        setCamera: vi.fn(),
+        setVisible: vi.fn(),
+        setSpeed: vi.fn(),
+        seek: vi.fn(),
+        tick: vi.fn().mockReturnValue(5),
+        onTick: vi.fn(),
+        loopTicks: vi.fn().mockReturnValue(null),
+      };
+    }
+    function modelStage() {
+      const stageLoaded = loaded("Pokemon Gym");
+      stageLoaded.modelAssets = {
+        status: "success",
+        modelBytes: new Uint8Array([1]),
+        modelFileName: "m.glb",
+        environmentBytes: null,
+        environmentFileName: null,
+      };
+      return stageLoaded;
+    }
+    const press = (name: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", {
+        key: name,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+
+    it("act on the preview from anywhere on the page, and keep the page's own keys", () => {
+      const model = control();
+      const root = document.createElement("div");
+      document.body.appendChild(root);
+      renderWorkspaceShell(root, "1.2.3", modelStage(), {
+        previewOptions: { renderModelPreview: vi.fn().mockReturnValue(model) },
+      });
+
+      const step = press(".");
+      press(",");
+      press("r");
+      press("p");
+      const reload = press("r", { ctrlKey: true });
+      const space = press(" ");
+
+      expect(model.step).toHaveBeenCalledTimes(1);
+      expect(model.seek).toHaveBeenCalledWith(4);
+      expect(model.reset).toHaveBeenCalledTimes(1);
+      expect(model.setPlaying).toHaveBeenCalledWith(true);
+      expect(step.defaultPrevented).toBe(true);
+      expect(reload.defaultPrevented).toBe(false);
+      expect(space.defaultPrevented).toBe(false);
+    });
+
+    it("are not doubled when the workspace is drawn again for another stage", () => {
+      const model = control();
+      const root = document.createElement("div");
+      document.body.appendChild(root);
+      const options = {
+        previewOptions: { renderModelPreview: vi.fn().mockReturnValue(model) },
+      };
+      renderWorkspaceShell(root, "1.2.3", modelStage(), options);
+      renderWorkspaceShell(root, "1.2.3", modelStage(), options);
+
+      press(".");
+
+      expect(model.step).toHaveBeenCalledTimes(1);
+    });
+
+    it("show their key on the buttons they stand for", () => {
+      const root = document.createElement("div");
+      document.body.appendChild(root);
+      renderWorkspaceShell(root, "1.2.3", modelStage(), {
+        previewOptions: {
+          renderModelPreview: vi.fn().mockReturnValue(control()),
+        },
+      });
+
+      const labelled = (text: string) =>
+        Array.from(root.querySelectorAll("wuik-button")).find(
+          (b) => b.textContent === text,
+        ) as HTMLElement;
+      expect(labelled("Play").title).toBe("Play (P)");
+      expect(labelled("Step").title).toBe("Step (.)");
+      expect(labelled("Reset").title).toBe("Reset (R)");
+    });
+  });
 });

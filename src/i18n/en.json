@@ -60,7 +60,8 @@
     "distanceLabel": "Fighters' distance",
     "distanceClose": "Close",
     "distancePixels": "{{distance}} px",
-    "distanceFar": "Far"
+    "distanceFar": "Far",
+    "speedLabel": "Speed"
   },
   "model": {
     "loadingPreview": "Loading 3D preview…",
@@ -90,7 +91,9 @@
     "openStage": "Open another stage…",
     "openDialog": {
       "heading": "Open another stage"
-    }
+    },
+    "helpLabel": "Help: {{section}}",
+    "shortcuts": "Shortcuts"
   },
   "launchScreen": {
     "intro": "See a MUGEN or Ikemen GO stage as a match shows it, move its camera, play its animations and inspect its layers.",
@@ -118,5 +121,16 @@
     "noLoop": "No loop",
     "groups": "Controller groups ({{count}})",
     "lane": "{{name}}: controllers at ticks {{ticks}}"
+  },
+  "shortcuts": {
+    "heading": "Keyboard shortcuts",
+    "action": {
+      "playPause": "Play or pause",
+      "step": "Step one tick",
+      "stepBack": "Back one tick",
+      "reset": "Reset",
+      "zoomIn": "Zoom in (the fighters closer)",
+      "zoomOut": "Zoom out (the fighters farther)"
+    }
   }
 }

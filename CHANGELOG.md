@@ -7,10 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
 ## [0.16.0] - 2026-12-24
 
 ### Added
 
+- The stage is larger: at 1440 by 900 it is 859 pixels wide (it was 717 with the controller groups closed and 520 with them open), at 1024 by 768 683 (541 and 344). The section's title is one line with its sentence in a "?" help hint, the timeline is one row, and the controller groups' lanes open over the lower part of the stage instead of pushing it.
+- A theme switch (the kit's), in the toolbar and on the first screen beside the language: the system's theme at first, then the choice, remembered.
+- A playback speed: a quarter, a half, normal or double, for the layers' animations, the controllers and a 3D model.
+- Keyboard shortcuts through the kit's shortcut manager, with its panel in a dialog (the toolbar's "Shortcuts" button): P play or pause, `.` step, `,` back a tick, R reset, `=` and `-` zoom (the fighters' distance). They leave the page's own keys alone (Space, arrows, Page Up and Down, Home, End, browser combinations, a text field or a list). The buttons show their key.
 - A timeline under the stage: a slider from tick 0 to the end of the stage's loop (the longest of its animations, controller groups and model animation; a minute when nothing loops) with the tick, its time and the loop's length ("No loop" otherwise). Drag it or use the arrows (a tick), Page Up and Page Down (a second), Home and End to go to any tick, forward or back, for 2D stages with BGCtrl and for 3D ones; Play goes on from there. A jump to tick 3600 takes one call of the module for a 2D stage (EXShadowPokemonGym, 100 controllers) and a few milliseconds of the model's steps for a 3D one (cvs2london), and a burst of jumps is answered by one draw.
 - Checked against Ikemen GO frames: EXShadowPokemonGym (100 controllers) at tick 600, 1200 and 1800, reached by one jump of the timeline each, is within a quarter of a pixel of the game's picture.
 - The controller groups are listed under the timeline, folded: one lane for each group with a mark at every tick one of its controllers acts (50 groups scroll in a short list).
@@ -22,7 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Uses stage v0.34.0 and web-ui-kit 0.26.0, which ships its own types: `src/types/web-ui-kit.d.ts` and the `wuik-spinner[hidden]` rule are gone. The fighters' distance slider says "Close" and "Far" at its ends and the distance in pixels between, instead of a number from 0 to 100.
+- Uses stage v0.34.0 and web-ui-kit 0.27.0, which ships its own types: `src/types/web-ui-kit.d.ts` and the `wuik-spinner[hidden]` rule are gone. The fighters' distance slider says "Close" and "Far" at its ends and the distance in pixels between, instead of a number from 0 to 100, in 1000 steps so the round start reads 140 px.
+- The visual baselines are held to 0.02% of their pixels (as stage-editor), not the preset's 2%; two runs of the same build gave the same pixels.
+- The app drops its casts of the kit's elements: web-ui-kit 0.27.0 types every element (`createElement("wuik-slider")` and the others).
 - The game window opens at the zoom the camera holds of the two fighters at their round-start places, `320 / (140 + 2 * tension)` held between zoomout and zoomin, and no longer at `startzoom` held between `MinScale` and `zoomin`: an autozoom stage with a large tension (Training with `autozoom` and `tension 400`) opens at 0.9412 in the game, and the viewer opened at 1, 22 pixels off at the edges. Checked against Ikemen GO frames of cvs2london, cvs2aomori, Otherworldly Forest and Training: the camera (zoom, range, scrolling) and the animation tick of the viewer land within half a pixel of the game's picture (960 by 720 view).
 - The 3D preview's badge reads "3D preview": it used to add that the 2D layers stay screen-fixed, which is no longer true.
 - The Overview does not move, for either kind of stage: a 3D stage's overview could be dragged sideways without a limit, a 2D stage's could not. Drag and arrow keys act in the game window only.
@@ -153,7 +161,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.13.2...v0.14.0

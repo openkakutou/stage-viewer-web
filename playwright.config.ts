@@ -17,8 +17,17 @@ export default defineConfig({
     // passed comfortably in under 2s — a real margin problem, not a wrong
     // assertion. Raised from 15 s to 30 s when the 3D specs of backlog item 027
     // ran beside the 2D one on a loaded machine: reading Dengeki_Subway took 17 s.
-    expect: { timeout: 30_000 },
+    expect: {
+      timeout: 30_000,
+      // As stage-editor: measured first, two runs of the same build gave the
+      // same pixels (ratio 0 passed twice on both baselines), so a baseline
+      // is held to 0.02% of its pixels, not the preset's 2%.
+      toHaveScreenshot: { maxDiffPixelRatio: 0.0002 },
+    },
   }),
+  // A spec's own limit: reading Dengeki_Subway took 35 s on a machine at a load
+  // of 30, past the 30 s default, and the test then failed with the stage not shown.
+  timeout: 90_000,
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     // Self-contained: rebuilds before serving, so `npm run test:visual` is

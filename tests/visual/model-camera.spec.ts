@@ -148,7 +148,7 @@ test("the fighters' distance zooms the camera out, and Reset puts it back", asyn
 
   await page
     .locator(".background-preview__distance wuik-slider input")
-    .fill("100");
+    .fill("1000");
   await expectPictureChanged(page, first);
 
   await button(page, "Reset").click();
@@ -161,14 +161,14 @@ test("hiding the model row empties the picture and showing it brings it back", a
   await openStage(page);
   const first = await picture(page);
 
-  await page.locator("wuik-tabs button", { hasText: "Layers" }).click();
+  await page.locator("wuik-tabs [role=tab]", { hasText: "Layers" }).click();
   await page.locator(".background-preview__hide").first().click();
-  await page.locator("wuik-tabs button", { hasText: "Preview" }).click();
+  await page.locator("wuik-tabs [role=tab]", { hasText: "Preview" }).click();
   await expectPictureChanged(page, first);
 
-  await page.locator("wuik-tabs button", { hasText: "Layers" }).click();
+  await page.locator("wuik-tabs [role=tab]", { hasText: "Layers" }).click();
   await page.locator(".background-preview__hide").first().click();
-  await page.locator("wuik-tabs button", { hasText: "Preview" }).click();
+  await page.locator("wuik-tabs [role=tab]", { hasText: "Preview" }).click();
   await expectPictureBack(page, first);
 });
 
@@ -191,15 +191,18 @@ test("the layer rows and the Details section are reached and used with the keybo
   await openStage(page);
 
   // The section list takes the arrow keys; the Layers section is one down.
-  await page.locator("wuik-tabs button").first().focus();
+  await page.locator("wuik-tabs [role=tab]").first().focus();
   await page.keyboard.press("ArrowDown");
-  await expect(page.locator("wuik-tabs button[aria-selected=true]")).toHaveText(
-    "Layers",
-  );
+  await expect(
+    page.locator("wuik-tabs [role=tab][aria-selected=true]"),
+  ).toHaveText("Layers");
 
   // Tab: the section, the model's row, Hide, Show alone.
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-tab-panel");
+  // The "?" beside the heading holds the section's sentence.
+  await page.keyboard.press("Tab");
+  expect(await focusChain(page)).toBe("wuik-help-hint > button");
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-list-row > button");
   await page.keyboard.press("Enter");
@@ -219,11 +222,107 @@ test("the layer rows and the Details section are reached and used with the keybo
   ).toHaveAttribute("aria-pressed", "true");
 
   // The Details section is a focus stop of its own.
-  await page.locator("wuik-tabs button", { hasText: "Layers" }).focus();
+  await page.locator("wuik-tabs [role=tab]", { hasText: "Layers" }).focus();
   await page.keyboard.press("ArrowDown");
-  await expect(page.locator("wuik-tabs button[aria-selected=true]")).toHaveText(
-    "Details",
-  );
+  await expect(
+    page.locator("wuik-tabs [role=tab][aria-selected=true]"),
+  ).toHaveText("Details");
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-tab-panel");
+});
+
+const tickOf = async (page: Page): Promise<number> => {
+  const text = (await readout(page).textContent()) ?? "";
+  return Number(/Tick (\d+)/.exec(text)?.[1] ?? Number.NaN);
+};
+
+test("the shortcut keys play, step, go back a tick, reset and zoom, from anywhere on the page", async ({
+  page,
+}) => {
+  test.slow();
+  await openStage(page);
+
+  await page.keyboard.press(".");
+  await page.keyboard.press(".");
+  await page.keyboard.press(".");
+  await expect.poll(() => tickOf(page)).toBe(3);
+  await page.keyboard.press(",");
+  await expect.poll(() => tickOf(page)).toBe(2);
+  await page.keyboard.press("r");
+  await expect.poll(() => tickOf(page)).toBe(0);
+
+  await page.keyboard.press("p");
+  await expect(button(page, "Pause")).toBeVisible();
+  await expect.poll(() => tickOf(page)).toBeGreaterThan(5);
+  await page.keyboard.press("p");
+  await expect(button(page, "Play")).toBeVisible();
+
+  const distance = page.locator(
+    ".background-preview__distance wuik-slider input",
+  );
+  const before = Number(await distance.inputValue());
+  await page.keyboard.press("-");
+  await expect
+    .poll(async () => Number(await distance.inputValue()))
+    .toBe(before + 50);
+  await page.keyboard.press("=");
+  await expect
+    .poll(async () => Number(await distance.inputValue()))
+    .toBe(before);
+
+  // The page's own keys stay the page's: Space does not play, and a letter typed in the language list is that list's.
+  await page.keyboard.press("r");
+  const stopped = await tickOf(page);
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(300);
+  expect(await tickOf(page)).toBe(stopped);
+  await page.locator("wuik-locale-switcher select").focus();
+  await page.keyboard.press("p");
+  await expect(button(page, "Play")).toBeVisible();
+});
+
+test("the speed changes how fast it plays: a quarter and double, over the same second", async ({
+  page,
+}) => {
+  await openStage(page);
+  const speed = page.locator(".background-preview__speed select");
+
+  await speed.selectOption("0.25");
+  await button(page, "Play").click();
+  await page.waitForTimeout(2000);
+  await button(page, "Pause").click();
+  const slow = await tickOf(page);
+
+  await button(page, "Reset").click();
+  await speed.selectOption("2");
+  await button(page, "Play").click();
+  await page.waitForTimeout(2000);
+  await button(page, "Pause").click();
+  const fast = await tickOf(page);
+
+  // Two seconds: 30 ticks at a quarter, 240 at double (the frames are clamped, so allow the clock's slack).
+  expect(slow).toBeLessThan(60);
+  expect(fast).toBeGreaterThan(slow * 3);
+});
+
+test("the theme switch changes the page's theme, on the first screen and in the toolbar, and keeps it", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const theme = () =>
+    page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  const first = await theme();
+  await page.locator("wuik-theme-switch").click();
+  const toggled = await theme();
+  expect(toggled).not.toBe(first);
+
+  await page
+    .locator("wuik-file-drop-zone input[type=file]")
+    .setInputFiles(FIXTURE);
+  await expect(page.locator(".model-preview__canvas")).toBeVisible();
+  expect(await theme()).toBe(toggled);
+  await page.locator("wuik-theme-switch").click();
+  expect(await theme()).toBe(first);
+  await page.reload();
+  expect(await theme()).toBe(first);
 });

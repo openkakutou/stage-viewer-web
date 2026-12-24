@@ -75,6 +75,22 @@ describe("advancePlayback", () => {
     );
   });
 
+  it("plays at a speed: 50 ms is 3 ticks at 1, 0.75 at a quarter, 1.5 at a half and 6 at double", () => {
+    const at = (rate: number) =>
+      advancePlayback(INITIAL_PLAYBACK_STATE, 50, rate).elapsedTicksExact;
+
+    expect(at(1)).toBeCloseTo(3, 6);
+    expect(at(0.25)).toBeCloseTo(0.75, 6);
+    expect(at(0.5)).toBeCloseTo(1.5, 6);
+    expect(at(2)).toBeCloseTo(6, 6);
+  });
+
+  it("clamps the gap before the speed: a backgrounded tab at double goes 12 ticks, not more", () => {
+    const next = advancePlayback(INITIAL_PLAYBACK_STATE, 60_000, 2);
+
+    expect(next.elapsedTicksExact).toBeCloseTo(12, 6);
+  });
+
   it("clamps an unusually large delta (e.g. a backgrounded tab resuming) to MAX_DELTA_MS instead of jumping ahead", () => {
     const hugeGapMs = MAX_DELTA_MS * 100;
 
