@@ -11,9 +11,9 @@ Left by item 018: on a 3D stage the camera cannot be moved, there is no Step but
 Stage library v0.34.0; camera of a 3D stage (drag, arrows, bounds), one camera for the model and the 2D layers; Step on a 3D stage's animations; the model as a row of the Layers list (hide, show alone); the zoom of a match by the fighters' distance for both kinds, with `autozoom`'s height term and the zoom-dependent bounds (camera.go, cited by line, tested on hand-worked numbers); the overview fixed for both kinds (`.ux/decisions/003`); a Playwright spec of keys, Step, zoom and layers on cvs2london; the layer rows and Details walked with the keyboard.
 
 ## Left
-The comparison of cvs2london with the game's frame at tick 200 (run 3); item 020's timeline (run 4). Not modelled, by design (`match-zoom.ts`): the camera's motion between steady states (zoom speeds, zoomindelay, vertical follow).
+Item 020's timeline (run 4); the kit 0.26.0 slider readout (run 4). Not modelled, by design (`match-zoom.ts`): the camera's motion between steady states (zoom speeds, zoomindelay, vertical follow). Not checked against the game (see `.ux/decisions/003`): `boundhighzoomdelta` and the top of the camera's range, an autozoom stage's sideways range.
 
 ## Acceptance Criteria
 - [x] The camera of a 3D stage moves inside the stage's bounds (drag, arrow keys, up and down too), and its animation goes tick by tick (Step, with Play, Pause and Reset), checked on `cvs2london` and `cvs2aomori` in a real browser
-- [ ] cvs2london at tick 200 matches the game's frame
+- [x] cvs2london at tick 200 matches the game's frame: 0.11 px across, 0.11 down (the "FIGHT!" banner and the fighters masked); and the camera, zoom, range and animation of four stages at ten states each within half a pixel (`.ux/decisions/003`, "Checked against the real program")
 - [x] Every control is reached and used with the keyboard alone (`tests/visual/model-camera.spec.ts`)

@@ -38,11 +38,10 @@ describe("gameWindowCamera", () => {
     expect(gameWindowCamera(stage, 12).x).toBe(12);
   });
 
-  // The zoom a match settles at with the fighters near the middle (Ikemen GO's
-  // camera.go ScaleBound: the start zoom, held between MinScale and zoomin
-  // once the stage zooms at all; MinScale = max(zoomout, min(zoomin,
-  // gameWidth / (gameWidth + width of the camera bounds in view pixels)))).
-  // The numbers are worked by hand from the real stages' own keys.
+  // The zoom a match opens at with the two fighters 140 apart (Ikemen GO's
+  // camera.go: the view holds both and `tension` each side, held between
+  // zoomout and zoomin). The numbers are worked by hand from the real stages'
+  // own keys; the cases further down were also run in the real game.
 
   it("holds the start zoom to zoomin: Training (startzoom 1, zoomin 0.8) plays at 0.8", () => {
     const training = stageWith(
@@ -65,13 +64,16 @@ describe("gameWindowCamera", () => {
     expect(gameWindowCamera(gym, 0).zoom).toBe(0.8);
   });
 
-  it("starts below zoomin when the stage says so: startzoom 0.6 with zoomin 0.8 stays 0.6", () => {
+  // Real Ikemen GO, Training with startzoom 0.55 (zoomin 0.8, zoomout 0.5): the
+  // camera's zoom is 0.8 at every tick from the first (the game's dump), so the
+  // start zoom does not hold the opening zoom under zoomin.
+  it("ignores startzoom: startzoom 0.6 with zoomin 0.8 opens at 0.8, as the game does", () => {
     const stage = stageWith(
       { startZoom: 0.6, zoomIn: 0.8, zoomOut: 0.5 },
       { left: -1000, right: 1000, high: -100, low: 0 },
     );
 
-    expect(gameWindowCamera(stage, 0).zoom).toBe(0.6);
+    expect(gameWindowCamera(stage, 0).zoom).toBe(0.8);
   });
 
   it("lifts the zoom to MinScale when the start zoom is under it: zoomin = zoomout = 0.84", () => {
@@ -92,6 +94,27 @@ describe("gameWindowCamera", () => {
     const stage = stageWith({ startZoom: 0, zoomIn: 0.8, zoomOut: 0.5 });
 
     expect(gameWindowCamera(stage, 0).zoom).toBe(0.8);
+  });
+
+  // Checked against the real program: Training with autozoom, boundhigh -100 and
+  // tension 400 (localcoord 1280x720, so localscl 0.25) opens a round, the two
+  // fighters 140 apart, at the zoom 0.9412 (the game's own dump, camera zoom at
+  // ticks 30 to 280), not at its startzoom 1: the camera holds both fighters and
+  // `tension` each side, 320 / (140 + 2 * 100) = 0.94118 (camera.go:361, 447).
+  it("opens at what the camera holds of the two fighters at the round start, not at startzoom: autozoom with a large tension", () => {
+    const stage = stageWith(
+      {
+        localCoordWidth: 1280,
+        localCoordHeight: 720,
+        autoZoom: true,
+        tension: 400,
+        startZoom: 1,
+        zoomIn: 1,
+      },
+      { left: -1420, right: 1420, high: -100, low: 0 },
+    );
+
+    expect(gameWindowCamera(stage, 0).zoom).toBeCloseTo(320 / 340, 6);
   });
 
   it("zooms with autozoom, which makes zoomout 5/8, and starts at 1 where zoomin stays 1", () => {

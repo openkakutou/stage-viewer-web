@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Uses stage v0.34.0.
+- The game window opens at the zoom the camera holds of the two fighters at their round-start places, `320 / (140 + 2 * tension)` held between zoomout and zoomin, and no longer at `startzoom` held between `MinScale` and `zoomin`: an autozoom stage with a large tension (Training with `autozoom` and `tension 400`) opens at 0.9412 in the game, and the viewer opened at 1, 22 pixels off at the edges. Checked against Ikemen GO frames of cvs2london, cvs2aomori, Otherworldly Forest and Training: the camera (zoom, range, scrolling) and the animation tick of the viewer land within half a pixel of the game's picture (960 by 720 view).
 - The 3D preview's badge reads "3D preview": it used to add that the 2D layers stay screen-fixed, which is no longer true.
 - The Overview does not move, for either kind of stage: a 3D stage's overview could be dragged sideways without a limit, a 2D stage's could not. Drag and arrow keys act in the game window only.
 

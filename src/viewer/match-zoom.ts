@@ -28,8 +28,6 @@ interface ZoomSettings {
   zoomIn: number;
   /** The zoomout the camera has (autozoom: the zoomout it computes, `MinScale`, camera.go:187-190). */
   zoomOut: number;
-  /** `MinScale` (camera.go:172-196). */
-  minScale: number;
   autoZoom: boolean;
   /** The stage's `tension` in view pixels (camera.go:361). */
   tension: number;
@@ -100,7 +98,6 @@ function settingsOf(stage: StageData): ZoomSettings {
     enabled,
     zoomIn,
     zoomOut: auto ? minScale : zoomOut,
-    minScale,
     autoZoom: auto,
     tension,
     localScale,
@@ -134,17 +131,19 @@ export function maxFightersDistance(stage: StageData): number {
 }
 
 /**
- * The zoom a round starts at with the fighters near the middle, the game
- * window's opening zoom. Ikemen GO's camera starts at `startzoom` and its first
- * update holds the scale between `MinScale` and `zoomin` (camera.go:287-296):
- * Training (startzoom 1, zoomin 0.8) opens at 0.8.
+ * The zoom the game window opens at: what the camera of a match holds of the
+ * two fighters at their round-start places (`START_DISTANCE`). Not `startzoom`:
+ * the camera's first update puts the scale where its targets are (camera.go:
+ * Init sets `skipSmoothing`, action :413-447 with a zoom-in delay of 0), so
+ * startzoom 0.55 with zoomin 0.8 plays at 0.8 from the first tick (real Ikemen GO,
+ * Training edited, dump of the camera zoom), and an autozoom Training with a
+ * tension of 400 at 0.9412 = 320 / (140 + 2 * 100), not at its startzoom 1.
+ * shortcut: a stage that writes `zoomindelay`, or autozoom (delay 25, speeds
+ * 0.4), shows the camera easing there from startzoom for a moment (0.9765 at the
+ * first tick of that autozoom stage); upgrade when the camera's motion matters.
  */
 export function roundStartZoom(stage: StageData): number {
-  const settings = settingsOf(stage);
-  if (!settings.enabled) return 1;
-  const startZoom = stage.bgDef.startZoom ?? 1;
-  const start = startZoom > 0 ? startZoom : 1;
-  return Math.max(settings.minScale, Math.min(settings.zoomIn, start));
+  return zoomAtDistance(stage, START_DISTANCE);
 }
 
 /** The camera's bounds at a zoom, in the stage's units (not relative to its start), each pair ordered. */

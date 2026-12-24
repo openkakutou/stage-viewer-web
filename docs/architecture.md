@@ -110,7 +110,7 @@ flowchart LR
   so 1280 by 720 art is drawn 4 times larger), and a `<wuik-radio-group>`
   toggle (backlog item 014, in a `<wuik-toolbar>` with Play/Pause) chooses the
   camera the module places the layers for: the "game window" is the camera the
-  game starts a round with (`startx`/`starty`, `startzoom`), the "overview" is
+  game starts a round with (`startx`/`starty`, the zoom of its two fighters at their round-start places), the "overview" is
   a camera that shows everything the game's camera can reach — centred on the
   middle of the camera bounds and zoomed out until the bounds plus one view
   fit the width, with the ground at the bottom (see `background-camera.ts`). A stage with a 3D model layer
@@ -187,7 +187,7 @@ ground, the zoom, the frame, the blend) is read in TypeScript.
 `Pos[1]` with the height already times the zoom, and the zoom):
 
 - the **game window**: the camera at the start of a round, at the origin (the
-  module's positions are relative to `startx`/`starty`) with `startzoom`;
+  module's positions are relative to `startx`/`starty`) at the zoom the camera holds of the two fighters 140 view pixels apart (`match-zoom.ts`, `roundStartZoom`; `startzoom` plays no part, checked against the game);
 - the **overview**: a camera that shows everything the game's camera can
   reach, from its ground up. It is centred on the middle of the camera bounds
   and zoomed out until the bounds plus one view at the widest zoom out

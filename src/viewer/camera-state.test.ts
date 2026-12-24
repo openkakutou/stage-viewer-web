@@ -123,14 +123,13 @@ describe("arrowKeyStep", () => {
 describe("moduleCamera", () => {
   it("turns a position in stage units into the module's view pixels, y scaled by the zoom as the module's own overview camera does", () => {
     // localcoord 640 wide: one stage unit is half a view pixel. The zoom is
-    // the start zoom 0.5, between MinScale (0.4: bounds this wide leave the
-    // zoomout) and zoomin 0.8.
+    // zoomin 0.8: the two fighters 140 apart plus 2 * 50 * 0.5 of tension fill
+    // 320 / 190 = 1.68, held to zoomin.
     const wide = stage({
       bounds: { left: -3000, right: 3000, high: -60, low: 20 },
       bgDef: {
         localCoordWidth: 640,
         localCoordHeight: 480,
-        startZoom: 0.5,
         zoomIn: 0.8,
         zoomOut: 0.4,
       },
@@ -138,7 +137,8 @@ describe("moduleCamera", () => {
 
     const camera = moduleCamera(wide, { x: 40, y: -20 });
 
-    expect(camera).toEqual({ x: 20, y: -5, zoom: 0.5 });
+    // y: -20 stage units * 0.5 * zoom 0.8.
+    expect(camera).toEqual({ x: 20, y: -8, zoom: 0.8 });
   });
 
   it("is the game's camera at the origin: zoom 1 for a stage that does not zoom", () => {
