@@ -110,11 +110,13 @@ export interface DistanceControl {
 
 /**
  * The distance between the two fighters, from close to far: the camera of the
- * game window zooms out as they go apart. A labelled `<wuik-slider>` between
- * its two ends' names, re-translated in place on a locale change.
+ * game window zooms out as they go apart. A labelled `<wuik-slider>` whose
+ * readout names the two ends and gives the distance between, re-translated
+ * in place on a locale change.
  */
 export function buildDistanceControl(
   initialStep: number,
+  distanceOfStep: (step: number) => number,
   onChange: (step: number) => void,
   localeRefreshers: Array<() => void>,
 ): DistanceControl {
@@ -122,25 +124,31 @@ export function buildDistanceControl(
   element.className = "background-preview__distance";
   const caption = document.createElement("span");
   caption.className = "background-preview__distance-caption";
-  const close = document.createElement("span");
-  const far = document.createElement("span");
-  const slider = document.createElement("wuik-slider");
+  // The kit does not export the slider's class: only `formatValue` is used from it.
+  const slider = document.createElement("wuik-slider") as HTMLElement & {
+    formatValue: ((value: number) => string) | null;
+  };
   slider.setAttribute("min", "0");
   slider.setAttribute("max", String(DISTANCE_STEPS));
   slider.setAttribute("step", "1");
   slider.setAttribute("value", String(initialStep));
 
-  const row = document.createElement("div");
-  row.className = "background-preview__distance-row";
-  row.append(close, slider, far);
-  element.append(caption, row);
+  element.append(caption, slider);
 
   const translate = (): void => {
     const label = t("background.distanceLabel", "Fighters' distance");
     caption.textContent = label;
     slider.setAttribute("label", label);
-    close.textContent = t("background.distanceClose", "Close");
-    far.textContent = t("background.distanceFar", "Far");
+  };
+  // The kit's readout (also the slider's spoken value): the two ends by name,
+  // the distance between in view pixels. Read at each change, so a language
+  // switch shows at the next move.
+  slider.formatValue = (step: number): string => {
+    if (step <= 0) return t("background.distanceClose", "Close");
+    if (step >= DISTANCE_STEPS) return t("background.distanceFar", "Far");
+    return t("background.distancePixels", "{{distance}} px", {
+      distance: String(Math.round(distanceOfStep(step))),
+    });
   };
   translate();
   localeRefreshers.push(translate);

@@ -76,6 +76,8 @@ import {
   buildTransportControls,
   buildViewModeSelect,
 } from "./preview-controls.ts";
+import { type Timeline, buildTimeline } from "./timeline-view.ts";
+import { stageLoopTicks } from "./timeline.ts";
 
 export interface BackgroundPreviewOptions {
   /** Decodes sprite sheet metadata via the WASM bridge. Defaults to the real bridge; injectable for testing. */
@@ -264,6 +266,35 @@ export function renderBackgroundPreview(
   const camera = createCameraController(loadedStage, () => onCameraChange());
   let visibility: LayerVisibility = INITIAL_VISIBILITY;
 
+  /** The loop of the stage now: its animations', its controller groups' and, once it has loaded, its model's. */
+  function loopNow(): number | null {
+    return stageLoopTicks(loadedStage, modelControl?.loopTicks() ?? null);
+  }
+
+  /** The timeline under the stage; `onSeek` takes the preview to the tick asked for. */
+  function buildStageTimeline(onSeek: (tick: number) => void): {
+    timeline: Timeline;
+    /** Shows `tick`, and the loop if it has changed (a model's is known once loaded). */
+    show: (tick: number) => void;
+  } {
+    let shownLoop = loopNow();
+    const timeline = buildTimeline(
+      { loop: shownLoop, groups: loadedStage.bgCtrlDefs ?? [], onSeek },
+      localeRefreshers,
+    );
+    return {
+      timeline,
+      show(tick) {
+        const loop = loopNow();
+        if (loop !== shownLoop) {
+          shownLoop = loop;
+          timeline.setLoop(loop);
+        }
+        timeline.setTick(tick);
+      },
+    };
+  }
+
   function showMovable(stack: HTMLElement): void {
     stack.classList.toggle(
       "background-preview__stack--movable",
@@ -300,6 +331,7 @@ export function renderBackgroundPreview(
     controls.appendChild(viewModeSelect);
     const distance = buildDistanceControl(
       stepOfDistance(START_DISTANCE),
+      (step) => (farthest * step) / DISTANCE_STEPS,
       (step) => camera.setFightersDistance((farthest * step) / DISTANCE_STEPS),
       localeRefreshers,
     );
@@ -377,6 +409,11 @@ export function renderBackgroundPreview(
     localeRefreshers.push(() => modelRows.retranslate());
     modelList.appendChild(modelRows.element);
 
+    const modelTimeline = buildStageTimeline((tick) =>
+      modelControl?.seek(tick),
+    );
+    modelControl?.onTick((tick) => modelTimeline.show(tick));
+
     let modelPlaying = false;
     const modelTransport = buildTransportControls(
       {
@@ -400,9 +437,18 @@ export function renderBackgroundPreview(
     modelPanel.className = "background-preview";
     if (options.layersRoot) {
       options.layersRoot.appendChild(modelList);
-      modelPanel.append(areaAround(stack), modelTransport.element);
+      modelPanel.append(
+        areaAround(stack),
+        modelTimeline.timeline.element,
+        modelTransport.element,
+      );
     } else {
-      modelPanel.append(modelList, areaAround(stack), modelTransport.element);
+      modelPanel.append(
+        modelList,
+        areaAround(stack),
+        modelTimeline.timeline.element,
+        modelTransport.element,
+      );
     }
     root.appendChild(modelPanel);
     const unsubscribeLocale = onLocaleChange(() => {
@@ -663,10 +709,38 @@ export function renderBackgroundPreview(
     }
   }
 
+  // The timeline under the stage, built with the layer list once the sprites
+  // are decoded.
+  let showTimeline: (tick: number) => void = () => {};
+
   async function redrawAtCurrentTick(): Promise<void> {
     await resolveLayersForCurrentTick();
     rebuildPlanAndDraw();
     layerList?.refreshStatuses(animatedElementIndices);
+    showTimeline(Math.floor(playbackState.elapsedTicksExact));
+  }
+
+  // Redraws arrive in the order things moved, and a burst of moves (a drag of
+  // the camera, of the timeline) is answered by one draw for the last: a slower
+  // answer must not overwrite a newer one, and each draw is a call to the module.
+  let redrawQueue: Promise<void> = Promise.resolve();
+  let redrawQueued = false;
+  function queueRedraw(): void {
+    if (redrawQueued) return;
+    redrawQueued = true;
+    redrawQueue = redrawQueue.then(async () => {
+      redrawQueued = false;
+      await redrawAtCurrentTick();
+    });
+  }
+
+  /** The timeline's jump: the playback goes to the tick (playing, it goes on from there), the model with it. */
+  function seekTo(tick: number): void {
+    playbackState = { elapsedTicksExact: tick };
+    lastFrameTimestamp = null;
+    modelControl?.seek(tick);
+    showTimeline(tick);
+    queueRedraw();
   }
 
   let syncCameraControls: () => void = () => {};
@@ -705,13 +779,10 @@ export function renderBackgroundPreview(
     localeRefreshers,
   );
 
-  // Redraws arrive in the order the camera moved: a drag asks the module once
-  // per pointer move, and a slower answer must not overwrite a newer one.
-  let redrawQueue: Promise<void> = Promise.resolve();
   onCameraChange = () => {
     showMovable(stack);
     modelControl?.setCamera(camera.camera());
-    redrawQueue = redrawQueue.then(redrawAtCurrentTick);
+    queueRedraw();
   };
   modelControl?.setCamera(camera.camera());
   showMovable(stack);
@@ -802,7 +873,13 @@ export function renderBackgroundPreview(
     const controls = transport.element;
     syncCameraControls = appendCameraControls(controls);
 
-    panel.appendChild(controls);
+    const built = buildStageTimeline(seekTo);
+    showTimeline = built.show;
+    // A 3D stage's model tells when it has loaded, and with it its loop.
+    modelControl?.onTick(() =>
+      showTimeline(Math.floor(playbackState.elapsedTicksExact)),
+    );
+    panel.append(built.timeline.element, controls);
 
     canvas.hidden = false;
     // Canvas sizing (backlog item 013's overview-mode bounding box, or the

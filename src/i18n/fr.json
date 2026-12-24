@@ -59,6 +59,7 @@
     "modelRow": "Modèle 3D",
     "distanceLabel": "Distance entre les combattants",
     "distanceClose": "Proches",
+    "distancePixels": "{{distance}} px",
     "distanceFar": "Éloignés"
   },
   "model": {
@@ -109,5 +110,13 @@
     "notFound": "{{name}} est introuvable dans le dossier",
     "ambiguous": "{{name}} correspond à plusieurs fichiers",
     "readError": "Impossible de lire {{name}}"
+  },
+  "timeline": {
+    "label": "Ligne de temps",
+    "tick": "Tick {{tick}} · {{seconds}} s",
+    "loop": "Boucle : {{ticks}} ticks ({{seconds}} s)",
+    "noLoop": "Pas de boucle",
+    "groups": "Groupes de contrôleurs ({{count}})",
+    "lane": "{{name}} : contrôleurs aux ticks {{ticks}}"
   }
 }

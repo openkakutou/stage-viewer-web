@@ -189,6 +189,17 @@ export class AnimationPlayer {
     );
   }
 
+  /** The length in ticks of the longest enabled animation that loops for ever, or `null` when there is none. */
+  loopTicks(): number | null {
+    let longest = 0;
+    this.animations.forEach((animation, index) => {
+      if (!animation.enabled || animation.loopCount >= 0) return;
+      longest = Math.max(longest, this.durations[index] ?? 0);
+    });
+    if (longest <= 0) return null;
+    return Math.round(longest * 60);
+  }
+
   /** Back to the first step: every clock at 0, as `model.reset` does. */
   reset(): void {
     this.times.fill(0);

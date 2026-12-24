@@ -671,4 +671,43 @@ describe("renderModelPreview — camera, visibility and Step", () => {
     expect(node.position.x).toBe(0);
     expect(originPixelY(renderer)).toBeCloseTo(moved, 3);
   });
+
+  it("goes to a tick as that many steps do, forward and back, and renders once", async () => {
+    const { control, node, frame, renderer } = await mountMovable(bounds);
+    renderer.render.mockClear();
+
+    control?.seek(30);
+    frame();
+    expect(node.position.x).toBeCloseTo(3, 4);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    control?.seek(10);
+    frame();
+    expect(node.position.x).toBeCloseTo(1, 4);
+    expect(control?.tick()).toBe(10);
+  });
+
+  it("tells a listener the tick after a step, a seek, a reset and a played frame", async () => {
+    const { control, frame } = await mountMovable(bounds);
+    const heard: number[] = [];
+    control?.onTick((tick) => heard.push(tick));
+
+    control?.step();
+    control?.step();
+    frame();
+    control?.seek(30);
+    frame();
+    control?.reset();
+    frame();
+    control?.setPlaying(true);
+    frame(1000);
+    frame(1100); // 100 ms, 6 ticks, after the first frame
+
+    expect(heard).toEqual([1, 2, 30, 0, 6]);
+  });
+
+  it("gives the length of the model's loop in ticks", async () => {
+    const { control } = await mountMovable(bounds);
+
+    expect(control?.loopTicks()).toBe(60);
+  });
 });

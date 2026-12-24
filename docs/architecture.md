@@ -183,6 +183,8 @@ taking the decoded pixels of each sprite by its key. None of the rules
 (`localcoord`, `hires`, `xscale`/`yscale`, `zoomdelta`, the parallax slope, the
 ground, the zoom, the frame, the blend) is read in TypeScript.
 
+The **timeline** under the stage (`timeline.ts` pure, `timeline-view.ts` for the DOM): the stage's loop (animations, controller groups, model), a slider over its ticks whose jumps set the playback's tick (2D: one `drawStage` call; 3D: the model's clocks stepped from 0), and the controller groups as folded lanes (`.ux/decisions/004`).
+
 `background-camera.ts` chooses the camera, in the module's units (`Pos[0]`,
 `Pos[1]` with the height already times the zoom, and the zoom):
 

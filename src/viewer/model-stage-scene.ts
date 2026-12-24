@@ -222,8 +222,12 @@ export interface PreparedStageModel {
   readonly unlit: boolean;
   /** Whether any animation can move a node. */
   readonly animated: boolean;
+  /** The ticks of the longest animation that loops for ever, or `null` when none does. */
+  readonly loopTicks: number | null;
   /** Advances the animations by one 1/60 s step and moves the nodes. */
   step(): void;
+  /** Goes to tick `ticks` as that many steps from the first one do (the clocks are stepped, the nodes moved once). */
+  seek(ticks: number): void;
   /** Back to the first step, the nodes where the file puts them. */
   reset(): void;
 }
@@ -261,28 +265,43 @@ export function prepareStageModel(
     (animation) => animation.channels.length > 0,
   );
 
+  function moveNodes(): void {
+    for (const sampled of player.sample()) {
+      const object = source.nodes.get(sampled.node);
+      if (object === undefined) continue;
+      const [x = 0, y = 0, z = 0, w = 1] = sampled.values;
+      if (sampled.path === "translation") object.position.set(x, y, z);
+      if (sampled.path === "scale") object.scale.set(x, y, z);
+      if (sampled.path === "rotation") object.quaternion.set(x, y, z, w);
+      if (sampled.path === "weights") setWeights(object, sampled.values);
+    }
+  }
+
+  function putNodesAtRest(): void {
+    for (const [object, saved] of rest) {
+      object.position.copy(saved.p);
+      object.quaternion.copy(saved.q);
+      object.scale.copy(saved.s);
+    }
+  }
+
   return {
     unlit,
     animated,
+    loopTicks: player.loopTicks(),
     step() {
       player.step();
-      for (const sampled of player.sample()) {
-        const object = source.nodes.get(sampled.node);
-        if (object === undefined) continue;
-        const [x = 0, y = 0, z = 0, w = 1] = sampled.values;
-        if (sampled.path === "translation") object.position.set(x, y, z);
-        if (sampled.path === "scale") object.scale.set(x, y, z);
-        if (sampled.path === "rotation") object.quaternion.set(x, y, z, w);
-        if (sampled.path === "weights") setWeights(object, sampled.values);
-      }
+      moveNodes();
+    },
+    seek(ticks) {
+      player.reset();
+      putNodesAtRest();
+      for (let tick = 0; tick < ticks; tick++) player.step();
+      if (ticks > 0) moveNodes();
     },
     reset() {
       player.reset();
-      for (const [object, saved] of rest) {
-        object.position.copy(saved.p);
-        object.quaternion.copy(saved.q);
-        object.scale.copy(saved.s);
-      }
+      putNodesAtRest();
     },
   };
 }

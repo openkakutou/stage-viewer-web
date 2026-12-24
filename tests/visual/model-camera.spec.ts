@@ -82,13 +82,73 @@ test("Step plays the model's animation tick by tick, and Reset goes back to tick
   await expectPictureBack(page, first);
 });
 
+const timeline = (page: Page) =>
+  page.locator(".background-preview__timeline wuik-slider input");
+const readout = (page: Page) =>
+  page.locator(".background-preview__timeline-readout");
+
+test("the timeline goes to any tick by pointer and by keys, forward and back, to the same picture", async ({
+  page,
+}) => {
+  await openStage(page);
+  const first = await picture(page);
+  await expect(readout(page)).toHaveText(
+    "Tick 0 · 0.00 s · Loop: 1370 ticks (22.83 s)",
+  );
+
+  // A jump with the pointer: the slider's value is a tick.
+  await timeline(page).fill("700");
+  await expect(readout(page)).toContainText("Tick 700 · 11.67 s");
+  await expectPictureChanged(page, first);
+  const at700 = await picture(page);
+  await timeline(page).fill("0");
+  await expectPictureBack(page, first);
+
+  // The keys: a second with Page Up, the ends with End and Home, a tick with an arrow.
+  await timeline(page).focus();
+  await page.keyboard.press("PageUp");
+  await expect(readout(page)).toContainText("Tick 60 · 1.00 s");
+  await page.keyboard.press("PageDown");
+  await expect(readout(page)).toContainText("Tick 0 ·");
+  await page.keyboard.press("ArrowRight");
+  await expect(readout(page)).toContainText("Tick 1 ·");
+  await page.keyboard.press("End");
+  await expect(readout(page)).toContainText("Tick 1370 ·");
+  await page.keyboard.press("Home");
+  await expect(readout(page)).toContainText("Tick 0 ·");
+  await expectPictureBack(page, first);
+
+  // The same tick gives the same picture whichever way it is reached.
+  await timeline(page).fill("700");
+  await expectPictureBack(page, at700);
+});
+
+test("playing goes on from the tick the timeline was moved to", async ({
+  page,
+}) => {
+  await openStage(page);
+
+  await timeline(page).fill("600");
+  await button(page, "Play").click();
+
+  await expect
+    .poll(async () => {
+      const text = (await readout(page).textContent()) ?? "";
+      return Number(/Tick (\d+)/.exec(text)?.[1] ?? 0);
+    })
+    .toBeGreaterThan(620);
+  await button(page, "Pause").click();
+});
+
 test("the fighters' distance zooms the camera out, and Reset puts it back", async ({
   page,
 }) => {
   await openStage(page);
   const first = await picture(page);
 
-  await page.locator("wuik-slider input").fill("100");
+  await page
+    .locator(".background-preview__distance wuik-slider input")
+    .fill("100");
   await expectPictureChanged(page, first);
 
   await button(page, "Reset").click();

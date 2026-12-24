@@ -161,3 +161,67 @@ describe("prepareStageModel", () => {
     );
   });
 });
+
+describe("prepareStageModel — seek and the loop", () => {
+  function moving() {
+    const parts = fixture();
+    const nodes = new Map<number, THREE.Object3D>([[0, parts.opaque]]);
+    const prepared = prepareStageModel(
+      THREE,
+      sourceOf(
+        parts,
+        [
+          {
+            enabled: true,
+            loopCount: -1,
+            channels: [
+              {
+                node: 0,
+                path: "translation",
+                interpolation: "LINEAR",
+                times: [0, 1],
+                size: 3,
+                values: [0, 0, 0, 6, 0, 0],
+              },
+            ],
+          },
+        ],
+        nodes,
+      ),
+      true,
+    );
+    return { parts, prepared };
+  }
+
+  it("goes to tick N as N steps do, forward and back, and to tick 0 as a reset does", () => {
+    const { parts, prepared } = moving();
+
+    prepared.seek(30);
+    expect(parts.opaque.position.x).toBeCloseTo(3, 4);
+    prepared.seek(10);
+    expect(parts.opaque.position.x).toBeCloseTo(1, 4);
+    prepared.seek(0);
+    expect(parts.opaque.position.x).toBe(0);
+  });
+
+  it("goes on from the tick it went to: 30 then 1 step is tick 31, and a loop wraps", () => {
+    const { parts, prepared } = moving();
+
+    prepared.seek(30);
+    prepared.step();
+    expect(parts.opaque.position.x).toBeCloseTo(3.1, 4);
+    // One second is 60 ticks: 75 ticks is a quarter of the second loop.
+    prepared.seek(75);
+    expect(parts.opaque.position.x).toBeCloseTo(1.5, 3);
+  });
+
+  it("gives the length of its longest looping animation in ticks", () => {
+    expect(moving().prepared.loopTicks).toBe(60);
+  });
+
+  it("has no loop length for a model without animation", () => {
+    expect(
+      prepareStageModel(THREE, sourceOf(fixture()), true).loopTicks,
+    ).toBeNull();
+  });
+});

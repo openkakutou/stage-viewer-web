@@ -1074,6 +1074,10 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       reset: vi.fn(),
       setCamera: vi.fn(),
       setVisible: vi.fn(),
+      seek: vi.fn(),
+      tick: vi.fn().mockReturnValue(0),
+      onTick: vi.fn(),
+      loopTicks: vi.fn().mockReturnValue(null),
     };
 
     renderBackgroundPreview(
@@ -1151,6 +1155,10 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       reset: vi.fn(),
       setCamera: vi.fn(),
       setVisible: vi.fn(),
+      seek: vi.fn(),
+      tick: vi.fn().mockReturnValue(0),
+      onTick: vi.fn(),
+      loopTicks: vi.fn().mockReturnValue(null),
     };
     const renderModelPreview = vi.fn().mockReturnValue(control);
 
@@ -2346,6 +2354,10 @@ describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () 
       reset: vi.fn(),
       setCamera: vi.fn(),
       setVisible: vi.fn(),
+      seek: vi.fn(),
+      tick: vi.fn().mockReturnValue(0),
+      onTick: vi.fn(),
+      loopTicks: vi.fn().mockReturnValue(null),
     };
   }
 
@@ -2496,10 +2508,17 @@ describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () 
 
   it("has a fighters' distance slider that zooms the model and the layers out, from close to far", async () => {
     const { root, control } = await renderModelStage(1);
-    const slider = root.querySelector("wuik-slider") as HTMLElement;
+    const slider = root.querySelector(
+      ".background-preview__distance wuik-slider",
+    ) as HTMLElement;
     expect(slider).not.toBeNull();
-    expect(root.textContent).toContain("Close");
-    expect(root.textContent).toContain("Far");
+    // The kit's readout says "Close" at one end and "Far" at the other, and in
+    // between the distance in view pixels (the far end is 540 here).
+    const say = (slider as unknown as { formatValue: (v: number) => string })
+      .formatValue;
+    expect(say(0)).toBe("Close");
+    expect(say(100)).toBe("Far");
+    expect(say(50)).toBe("270 px");
     drawStage.mockClear();
 
     // The far end is 540 (320 / 0.5 - 100): the middle is 270, 320 / (270 + 100).
@@ -2518,7 +2537,9 @@ describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () 
 
   it("puts the slider and the zoom back at the round start with Reset", async () => {
     const { root, control } = await renderModelStage(0);
-    const slider = root.querySelector("wuik-slider") as HTMLElement;
+    const slider = root.querySelector(
+      ".background-preview__distance wuik-slider",
+    ) as HTMLElement;
     slider.dispatchEvent(
       new CustomEvent("wuik-input", { detail: { value: 100 } }),
     );
@@ -2542,7 +2563,9 @@ describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () 
       modelAssets: successModel,
     });
 
-    expect(root.querySelector("wuik-slider")).toBeNull();
+    expect(
+      root.querySelector(".background-preview__distance wuik-slider"),
+    ).toBeNull();
   });
 
   it("hides the slider and does not move the camera in the overview", async () => {
@@ -2566,6 +2589,225 @@ describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () 
     expect(control.setCamera).not.toHaveBeenCalled();
     expect(stack.classList.contains("background-preview__stack--movable")).toBe(
       false,
+    );
+  });
+});
+
+describe("renderBackgroundPreview — the timeline", () => {
+  const successModel: ModelAssetsResolution = {
+    status: "success",
+    modelBytes: new Uint8Array([1]),
+    modelFileName: "stage.glb",
+    environmentBytes: null,
+    environmentFileName: null,
+  };
+
+  async function renderTimeline(
+    shape: (stage: StageData) => void = () => {},
+    extra: Partial<BackgroundPreviewOptions> = {},
+  ) {
+    const root = document.createElement("div");
+    const stage = stageWith([element({ name: "sky" })], {
+      "0": { frames: [frame(30), frame(30)], loopStart: 0 },
+    });
+    shape(stage);
+    renderBackgroundPreview(root, stage, new Uint8Array(), {
+      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
+      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      ...extra,
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
+        false,
+      );
+    });
+    const slider = root.querySelector(
+      ".background-preview__timeline wuik-slider",
+    ) as HTMLElement;
+    const readout = () =>
+      root.querySelector(".background-preview__timeline-readout")?.textContent;
+    const seek = (value: number) =>
+      slider.dispatchEvent(
+        new CustomEvent("wuik-input", { detail: { value } }),
+      );
+    return { root, slider, readout, seek };
+  }
+
+  function frame(time: number) {
+    return { sprite: { group: 0, image: 0 }, time };
+  }
+
+  const button = (root: HTMLElement, label: string) =>
+    Array.from(root.querySelectorAll("wuik-button")).find(
+      (b) => b.textContent === label,
+    ) as HTMLElement;
+
+  it("sits between the stage and the buttons, from tick 0 to the end of the stage's loop", async () => {
+    const { root, slider, readout } = await renderTimeline();
+    const panel = root.querySelector(".background-preview") as HTMLElement;
+    const order = Array.from(panel.children).map((child) => child.className);
+
+    expect(slider.getAttribute("max")).toBe("60"); // two frames of 30 ticks
+    expect(readout()).toBe("Tick 0 · 0.00 s · Loop: 60 ticks (1.00 s)");
+    expect(order.indexOf("background-preview__area")).toBeLessThan(
+      order.indexOf("background-preview__timeline"),
+    );
+    expect(order.indexOf("background-preview__timeline")).toBeLessThan(
+      order.indexOf("background-preview__controls"),
+    );
+  });
+
+  it("has a minute of ticks and says so when nothing loops", async () => {
+    const { slider, readout } = await renderTimeline((stage) => {
+      stage.animations = null;
+    });
+
+    expect(slider.getAttribute("max")).toBe("3600");
+    expect(readout()).toBe("Tick 0 · 0.00 s · No loop");
+  });
+
+  it("shows the layers of the tick it is moved to, forward and back, in one call each", async () => {
+    const { seek, readout } = await renderTimeline();
+    drawStage.mockClear();
+
+    seek(40);
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBe(40);
+    });
+    expect(readout()).toContain("Tick 40 · 0.67 s");
+    seek(10);
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBe(10);
+    });
+    expect(readout()).toContain("Tick 10");
+  });
+
+  it("answers a burst of moves with the last one, not one call for each", async () => {
+    const { seek } = await renderTimeline();
+    drawStage.mockClear();
+
+    for (let value = 1; value <= 20; value++) seek(value);
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBe(20);
+    });
+
+    expect(drawStage.mock.calls.length).toBeLessThan(5);
+  });
+
+  it("follows Step and Reset", async () => {
+    const { root, readout } = await renderTimeline();
+
+    button(root, "Step").click();
+    await vi.waitFor(() => {
+      expect(readout()).toContain("Tick 1 ·");
+    });
+    button(root, "Reset").click();
+    await vi.waitFor(() => {
+      expect(readout()).toContain("Tick 0 ·");
+    });
+  });
+
+  it("plays on from the tick it was moved to", async () => {
+    const callbacks: FrameRequestCallback[] = [];
+    const { root, seek } = await renderTimeline(() => {}, {
+      requestAnimationFrame: (cb) => callbacks.push(cb),
+      cancelAnimationFrame: () => {},
+    });
+    seek(40);
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBe(40);
+    });
+
+    button(root, "Play").click();
+    callbacks.shift()?.(0);
+    await vi.waitFor(() => {
+      expect(callbacks).toHaveLength(1);
+    });
+    callbacks.shift()?.(50);
+
+    await vi.waitFor(() => {
+      expect(drawStage.mock.calls.at(-1)?.[1]).toBeGreaterThanOrEqual(42);
+    });
+  });
+
+  it("moves the model to the same tick", async () => {
+    const control = {
+      setPlaying: vi.fn(),
+      step: vi.fn(),
+      reset: vi.fn(),
+      setCamera: vi.fn(),
+      setVisible: vi.fn(),
+      seek: vi.fn(),
+      tick: vi.fn().mockReturnValue(0),
+      onTick: vi.fn(),
+      loopTicks: vi.fn().mockReturnValue(null),
+    };
+    const { seek } = await renderTimeline(() => {}, {
+      renderModelPreview: vi.fn().mockReturnValue(control),
+      modelAssets: successModel,
+    });
+
+    seek(40);
+
+    expect(control.seek).toHaveBeenCalledWith(40);
+  });
+
+  it("gives a model-only stage its own timeline, following the model's tick and loop", () => {
+    const root = document.createElement("div");
+    let listener: (tick: number) => void = () => {};
+    let loop: number | null = null;
+    const control = {
+      setPlaying: vi.fn(),
+      step: vi.fn(),
+      reset: vi.fn(),
+      setCamera: vi.fn(),
+      setVisible: vi.fn(),
+      seek: vi.fn(),
+      tick: vi.fn().mockReturnValue(0),
+      onTick: vi.fn((next: (tick: number) => void) => {
+        listener = next;
+      }),
+      loopTicks: vi.fn(() => loop),
+    };
+    renderBackgroundPreview(root, stageWith([]), new Uint8Array(), {
+      renderModelPreview: vi.fn().mockReturnValue(control),
+      modelAssets: successModel,
+    });
+    const slider = root.querySelector(
+      ".background-preview__timeline wuik-slider",
+    ) as HTMLElement;
+    const readout = () =>
+      root.querySelector(".background-preview__timeline-readout")?.textContent;
+    expect(readout()).toBe("Tick 0 · 0.00 s · No loop");
+
+    // The model loads and has a loop; the tick moves.
+    loop = 90;
+    listener(12);
+
+    expect(readout()).toBe("Tick 12 · 0.20 s · Loop: 90 ticks (1.50 s)");
+    expect(slider.getAttribute("max")).toBe("90");
+    slider.dispatchEvent(
+      new CustomEvent("wuik-input", { detail: { value: 50 } }),
+    );
+    expect(control.seek).toHaveBeenCalledWith(50);
+  });
+
+  it("lists the controller groups, folded", async () => {
+    const { root } = await renderTimeline((stage) => {
+      stage.bgCtrlDefs = [
+        {
+          name: "blink",
+          ctrlIds: null,
+          loopTime: 0,
+          controllers: [{ type: "visible", ctrlIds: null, time: 30 }],
+        },
+      ];
+    });
+
+    const details = root.querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelectorAll(".background-preview__lane")).toHaveLength(
+      1,
     );
   });
 });

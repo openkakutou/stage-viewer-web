@@ -127,3 +127,48 @@ test("a BGCtrl hides one layer at 1 s and moves another at 0.5 s, and Reset rest
       moverLeft: 195,
     });
 });
+
+test("the timeline jumps to a tick of the controllers, forward and back, and lists the groups folded", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .locator("wuik-file-drop-zone input[type=file]")
+    .setInputFiles(FIXTURE);
+  await expect(page.locator(".background-preview__canvas")).toBeVisible();
+  await page.evaluate(() => {
+    document.querySelector("wuik-radio-group")?.dispatchEvent(
+      new CustomEvent("wuik-change", {
+        detail: { value: "game-window" },
+        bubbles: true,
+      }),
+    );
+  });
+  const slider = page.locator(
+    ".background-preview__timeline wuik-slider input",
+  );
+
+  // The groups are listed, folded; a lane for each, a mark at the tick it acts.
+  const groups = page.locator(".background-preview__timeline-groups");
+  await expect(groups).not.toHaveAttribute("open", "");
+  await expect(groups.locator(".background-preview__lane")).toHaveCount(2);
+  await groups.locator("summary").click();
+  await expect(groups.locator(".background-preview__mark")).toHaveCount(2);
+
+  // Tick 90, with no playing: the blinker is hidden (tick 60) and the mover moved (tick 30).
+  await slider.fill("90");
+  await expect
+    .poll(() => readColumns(page))
+    .toEqual({ blinker: false, moverLeft: 235 });
+  // Back to tick 10: both as at the start but the mover, who moves at tick 30, not yet.
+  await slider.fill("10");
+  await expect
+    .poll(() => readColumns(page))
+    .toEqual({ blinker: true, moverLeft: 195 });
+  // Page Up goes a second on: tick 70.
+  await slider.focus();
+  await page.keyboard.press("PageUp");
+  await expect
+    .poll(() => readColumns(page))
+    .toEqual({ blinker: false, moverLeft: 235 });
+});

@@ -49,6 +49,14 @@ export interface ModelPreviewControl {
   setPlaying(playing: boolean): void;
   /** Plays the animations one 1/60 s step, once. */
   step(): void;
+  /** Goes to tick `ticks` of the animations as that many steps from the first do. */
+  seek(ticks: number): void;
+  /** The tick the animations are at. */
+  tick(): number;
+  /** Calls `listener` with the tick each time it changes (a step, a seek, a reset, played ticks). */
+  onTick(listener: (tick: number) => void): void;
+  /** The length in ticks of the longest animation that loops for ever, or `null`. */
+  loopTicks(): number | null;
   /** The animations back to their first step. */
   reset(): void;
   /** Where the camera looks from, as the preview's camera places the 2D layers: its position and zoom in view pixels. */
@@ -315,6 +323,11 @@ export function renderModelPreview(
   let playing = false;
   let lastFrameTime: number | null = null;
   let pendingTicks = 0;
+  let modelTick = 0;
+  let tickListener: ((tick: number) => void) | null = null;
+  function notifyTick(): void {
+    tickListener?.(modelTick);
+  }
 
   let disposed = false;
   let rafHandle: number | null = null;
@@ -371,10 +384,14 @@ export function renderModelPreview(
     lastFrameTime = timestamp;
     pendingTicks +=
       (Math.min(Math.max(elapsed, 0), MAX_FRAME_MS) / 1000) * TICKS_PER_SECOND;
+    let played = false;
     while (pendingTicks >= 1) {
       prepared.step();
+      modelTick += 1;
+      played = true;
       pendingTicks -= 1;
     }
+    if (played) notifyTick();
   }
 
   function applySurfaceColor(
@@ -408,11 +425,27 @@ export function renderModelPreview(
     },
     step() {
       prepared?.step();
+      modelTick += 1;
+      notifyTick();
       requestRender();
     },
+    seek(ticks) {
+      pendingTicks = 0;
+      prepared?.seek(ticks);
+      modelTick = ticks;
+      notifyTick();
+      requestRender();
+    },
+    tick: () => modelTick,
+    onTick(listener) {
+      tickListener = listener;
+    },
+    loopTicks: () => prepared?.loopTicks ?? null,
     reset() {
       pendingTicks = 0;
       prepared?.reset();
+      modelTick = 0;
+      notifyTick();
       requestRender();
     },
     setCamera(next) {
@@ -486,6 +519,8 @@ export function renderModelPreview(
 
     if (model.source) {
       prepared = prepareStageModel(THREE_, model.source, environment !== null);
+      // The model's loop is known now: whoever shows the timeline asks again.
+      notifyTick();
     }
 
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));

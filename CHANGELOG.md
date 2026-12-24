@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-24
+
 ### Added
 
+- A timeline under the stage: a slider from tick 0 to the end of the stage's loop (the longest of its animations, controller groups and model animation; a minute when nothing loops) with the tick, its time and the loop's length ("No loop" otherwise). Drag it or use the arrows (a tick), Page Up and Page Down (a second), Home and End to go to any tick, forward or back, for 2D stages with BGCtrl and for 3D ones; Play goes on from there. A jump to tick 3600 takes one call of the module for a 2D stage (EXShadowPokemonGym, 100 controllers) and a few milliseconds of the model's steps for a 3D one (cvs2london), and a burst of jumps is answered by one draw.
+- Checked against Ikemen GO frames: EXShadowPokemonGym (100 controllers) at tick 600, 1200 and 1800, reached by one jump of the timeline each, is within a quarter of a pixel of the game's picture.
+- The controller groups are listed under the timeline, folded: one lane for each group with a mark at every tick one of its controllers acts (50 groups scroll in a short list).
 - The fighters' distance, a slider from Close to Far beside the View choice, for a stage that zooms (zoomin or zoomout other than 1, or autozoom): the game window's camera zooms out as the game's does when the two fighters go apart, `320 / (distance + 2 * tension)` held between zoomout and zoomin (Ikemen GO's camera.go), and the camera's bounds follow the zoom (sideways, and the top with boundhighzoomdelta). An autozoom stage's lowest zoom now counts the height term, and a stage that does not autozoom the extension of its bounds, in its `MinScale`. Works for 2D and 3D stages.
 - The 3D model is a row of the Layers list, first, with Hide and Show alone; showing a 2D layer alone hides the model, and the model alone hides every 2D layer. A model-only stage has its Layers list too.
 - A 3D stage's 2D layers follow the same camera as its model, as Ikemen GO draws them (stage.go draws the model and the BG layers for one `pos` and `scl`): they were fixed on the screen. They are placed in the game's 320 by 240 view, as those of a 2D stage.
@@ -17,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Uses stage v0.34.0.
+- Uses stage v0.34.0 and web-ui-kit 0.26.0, which ships its own types: `src/types/web-ui-kit.d.ts` and the `wuik-spinner[hidden]` rule are gone. The fighters' distance slider says "Close" and "Far" at its ends and the distance in pixels between, instead of a number from 0 to 100.
 - The game window opens at the zoom the camera holds of the two fighters at their round-start places, `320 / (140 + 2 * tension)` held between zoomout and zoomin, and no longer at `startzoom` held between `MinScale` and `zoomin`: an autozoom stage with a large tension (Training with `autozoom` and `tension 400`) opens at 0.9412 in the game, and the viewer opened at 1, 22 pixels off at the edges. Checked against Ikemen GO frames of cvs2london, cvs2aomori, Otherworldly Forest and Training: the camera (zoom, range, scrolling) and the animation tick of the viewer land within half a pixel of the game's picture (960 by 720 view).
 - The 3D preview's badge reads "3D preview": it used to add that the 2D layers stay screen-fixed, which is no longer true.
 - The Overview does not move, for either kind of stage: a 3D stage's overview could be dragged sideways without a limit, a 2D stage's could not. Drag and arrow keys act in the game window only.
@@ -148,7 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/openkakutou/stage-viewer-web/compare/v0.13.1...v0.13.2

@@ -59,6 +59,7 @@
     "modelRow": "3D model",
     "distanceLabel": "Fighters' distance",
     "distanceClose": "Close",
+    "distancePixels": "{{distance}} px",
     "distanceFar": "Far"
   },
   "model": {
@@ -109,5 +110,13 @@
     "notFound": "{{name}} was not found in the folder",
     "ambiguous": "{{name}} matches several files",
     "readError": "{{name}} could not be read"
+  },
+  "timeline": {
+    "label": "Timeline",
+    "tick": "Tick {{tick}} · {{seconds}} s",
+    "loop": "Loop: {{ticks}} ticks ({{seconds}} s)",
+    "noLoop": "No loop",
+    "groups": "Controller groups ({{count}})",
+    "lane": "{{name}}: controllers at ticks {{ticks}}"
   }
 }
