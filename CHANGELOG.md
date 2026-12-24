@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-24
+
+### Added
+
+- On a screen as narrow as a phone (390 px) the toolbar takes two rows: the name of the app and of the stage, then the four actions in one row ("Open…", a keyboard icon for the shortcuts, the theme, the language); each keeps its full text as its accessible name.
+- The Layers list is one stop of the Tab key (the arrow keys, Home, End and typing a number or a name move between the rows) and only the two actions of the row that is current are in the Tab order: a stage with eleven layers took 35 presses of Tab to cross, it takes five. Hide and Show alone name their layer ("Hide 0 · normal · layer 0 · (0, 650)"), and are bordered buttons (they looked like text). On a narrow screen a row has its actions under it, not squeezed beside it.
+- The accessibility tree of the first screen, the toolbar, the four sections and the two dialogs is kept as tests (`tests/visual/keyboard-and-aria.spec.ts`), with the Tab walk of the Layers list and the height of the toolbar at 390 px.
+
+### Changed
+
+- Uses web-ui-kit 0.28.0 (the empty state of the Preview is the kit's `<wuik-empty-state>`; the dialogs now have their names in the accessibility tree) and the stage library v0.35.0.
+
 ## [0.17.0] - 2026-12-24
 
 ### Added
@@ -168,7 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.14.0...v0.15.0

@@ -1,0 +1,25 @@
+- tabpanel "Details":
+  - heading "Details" [level=1]
+  - 'button "Help: Details"': "?"
+  - heading "Dengeki_Military Subway" [level=2]
+  - term: Author
+  - definition: KenJou_Lirt
+  - heading "Camera Bounds" [level=3]
+  - term: Left
+  - definition: /-\d+/
+  - term: Right
+  - definition: /\d+/
+  - term: High
+  - definition: /-\d+/
+  - term: Low
+  - definition: /-\d+/
+  - heading "Stage Boundaries" [level=3]
+  - term: Left
+  - definition: /-\d+/
+  - term: Right
+  - definition: /\d+/
+  - term: Top
+  - definition: "0"
+  - term: Bottom
+  - definition: "0"
+  - paragraph: This is a 2D stage — Top and Bottom bounds are not used.

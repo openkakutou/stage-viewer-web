@@ -1,0 +1,24 @@
+- button "Switch to dark mode": Dark
+- combobox "Language":
+  - option "English" [selected]
+  - option "Français"
+- banner:
+  - heading "Stage Viewer" [level=1]
+  - paragraph: See a MUGEN or Ikemen GO stage as a match shows it, move its camera, play its animations and inspect its layers.
+- button "Select a stage folder (containing its .def file, e.g. stage.def) …or drag and drop a stage folder here":
+  - text: ""
+  - status
+- status
+- list:
+  - listitem:
+    - strong: Preview
+    - text: ": the stage as a match shows it, with its camera, animations and controllers."
+  - listitem:
+    - strong: Layers
+    - text: ": every background layer, to outline, hide or show alone."
+  - listitem:
+    - strong: Details
+    - text: ": name, author, camera bounds and stage boundaries."
+  - listitem:
+    - strong: Files
+    - text: ": the stage file, sprite sheet and 3D model it was read from."

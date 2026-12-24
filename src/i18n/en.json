@@ -55,6 +55,9 @@
     "hide": "Hide",
     "show": "Show",
     "showAlone": "Show alone",
+    "hideLayer": "Hide {{layer}}",
+    "showLayer": "Show {{layer}}",
+    "showLayerAlone": "Show {{layer}} alone",
     "stageLabel": "Stage: drag it or use the arrow keys to move the camera",
     "modelRow": "3D model",
     "distanceLabel": "Fighters' distance",
@@ -89,6 +92,7 @@
       "files": "The files of the folder this stage was read from."
     },
     "openStage": "Open another stage…",
+    "openStageShort": "Open…",
     "openDialog": {
       "heading": "Open another stage"
     },

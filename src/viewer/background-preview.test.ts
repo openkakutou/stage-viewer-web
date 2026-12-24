@@ -286,7 +286,11 @@ describe("renderBackgroundPreview", () => {
 
     renderBackgroundPreview(root, stageWith([]), new Uint8Array(), {});
 
-    expect(root.querySelector(".background-preview__empty")).not.toBeNull();
+    const empty = root.querySelector(".background-preview__empty");
+    expect(empty?.localName).toBe("wuik-empty-state");
+    expect(empty?.getAttribute("description")).toBe(
+      "No BG elements configured.",
+    );
     expect(root.querySelector("canvas")).toBeNull();
   });
 

@@ -1,0 +1,9 @@
+- tabpanel "Files":
+  - heading "Files" [level=1]
+  - 'button "Help: Files"': "?"
+  - term: Stage file
+  - definition: dengeki-subway/Dengeki_Subway.def
+  - term: Sprite sheet
+  - definition: dengeki-subway/Dengeki_Subway.sff
+  - term: 3D model
+  - definition: "None: a 2D stage"

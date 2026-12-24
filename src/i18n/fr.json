@@ -55,6 +55,9 @@
     "hide": "Masquer",
     "show": "Afficher",
     "showAlone": "Montrer seul",
+    "hideLayer": "Masquer {{layer}}",
+    "showLayer": "Afficher {{layer}}",
+    "showLayerAlone": "Montrer seul {{layer}}",
     "stageLabel": "Stage : faites-le glisser ou utilisez les flèches pour déplacer la caméra",
     "modelRow": "Modèle 3D",
     "distanceLabel": "Distance entre les combattants",
@@ -89,6 +92,7 @@
       "files": "Les fichiers du dossier d'où ce stage a été lu."
     },
     "openStage": "Ouvrir un autre stage…",
+    "openStageShort": "Ouvrir…",
     "openDialog": {
       "heading": "Ouvrir un autre stage"
     },

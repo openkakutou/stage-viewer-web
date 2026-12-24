@@ -1,0 +1,7 @@
+- dialog "Open another stage":
+  - text: ""
+  - button "Select a stage folder (containing its .def file, e.g. stage.def) …or drag and drop a stage folder here":
+    - text: ""
+    - status
+  - status
+  - button "Close"

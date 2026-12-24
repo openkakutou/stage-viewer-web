@@ -1,0 +1,36 @@
+- tabpanel "Layers":
+  - heading "Layers" [level=1]
+  - 'button "Help: Layers"': "?"
+  - button /0 · normal · layer 0 · \(0, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(\d+, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(\d+, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(\d+, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(-\d+, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(-\d+, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(-\d+, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(-\d+, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(-\d+, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(-\d+, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(0, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(0, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(\d+, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(\d+, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(\d+, \d+\) alone/: Show alone
+  - button /0 · normal · layer 0 · \(0, \d+\)/
+  - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
+  - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /0 · anim · layer 0 · \(-\d+, -\d+\)/
+  - button /Hide 0 · anim · layer 0 · \(-\d+, -\d+\)/
+  - button /Show 0 · anim · layer 0 · \(-\d+, -\d+\) alone/: Show alone
+  - button /1 · parallax · layer 0 · \(0, \d+\)/
+  - button /Hide 1 · parallax · layer 0 · \(0, \d+\)/
+  - button /Show 1 · parallax · layer 0 · \(0, \d+\) alone/: Show alone
+  - button "0 · normal · layer 1 · (0, 0)"
+  - button "Hide 0 · normal · layer 1 · (0, 0)"
+  - button "Show 0 · normal · layer 1 · (0, 0) alone": Show alone

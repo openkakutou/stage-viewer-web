@@ -108,16 +108,14 @@ function focusSectionHeading(panel: HTMLElement): void {
 }
 
 /**
- * Keeps `tabs` vertical on a wide viewport and horizontal on a narrow one,
- * following the viewport live. `window.matchMedia` is absent in some test
+ * Calls `apply(narrow)` now and each time the viewport crosses the narrow
+ * width: `tabs` are vertical on a wide viewport and horizontal on a narrow
+ * one, and the toolbar's actions take their short text on a narrow one. `window.matchMedia` is absent in some test
  * environments: the list then simply stays vertical.
  */
-function followNarrowViewport(tabs: HTMLElement): () => void {
+function followNarrowViewport(apply: (narrow: boolean) => void): () => void {
   if (typeof window.matchMedia !== "function") return () => {};
   const query = window.matchMedia(NARROW_VIEWPORT_QUERY);
-  const apply = (narrow: boolean): void => {
-    tabs.setAttribute("orientation", narrow ? "horizontal" : "vertical");
-  };
   const onChange = (event: { matches: boolean }): void => apply(event.matches);
   apply(query.matches);
   query.addEventListener("change", onChange);
@@ -186,7 +184,20 @@ export function renderWorkspaceShell(
   const openButton = document.createElement("wuik-button");
   openButton.setAttribute("variant", "secondary");
   openButton.dataset.action = "open-stage";
-  openButton.textContent = t("shell.openStage", "Open another stage…");
+  // On a narrow screen the toolbar's actions fit one row with a short text
+  // here; the full text stays the accessible name (label in name).
+  let narrow = false;
+  function showOpenLabel(): void {
+    const full = t("shell.openStage", "Open another stage…");
+    if (narrow) {
+      openButton.textContent = t("shell.openStageShort", "Open…");
+      openButton.setAttribute("aria-label", full);
+    } else {
+      openButton.textContent = full;
+      openButton.removeAttribute("aria-label");
+    }
+  }
+  showOpenLabel();
 
   const openDialog = document.createElement("wuik-dialog");
   openDialog.className = "workspace-shell__open-dialog";
@@ -217,7 +228,18 @@ export function renderWorkspaceShell(
   shortcutsPanel.manager = appShortcutManager;
   shortcutsDialog.append(shortcutsHeading, shortcutsPanel);
   function showShortcutsText(): void {
-    shortcutsButton.textContent = t("shell.shortcuts", "Shortcuts");
+    const full = t("shell.shortcuts", "Shortcuts");
+    // A glyph on a narrow screen (the toolbar's actions then fit one row),
+    // the full text staying its accessible name.
+    if (narrow) {
+      shortcutsButton.setAttribute("icon", "");
+      shortcutsButton.textContent = "⌨";
+      shortcutsButton.setAttribute("aria-label", full);
+    } else {
+      shortcutsButton.removeAttribute("icon");
+      shortcutsButton.textContent = full;
+      shortcutsButton.removeAttribute("aria-label");
+    }
     shortcutsHeading.textContent = t("shortcuts.heading", "Keyboard shortcuts");
   }
   showShortcutsText();
@@ -240,7 +262,16 @@ export function renderWorkspaceShell(
   const tabs = document.createElement("wuik-tabs");
   tabs.setAttribute("orientation", "vertical");
   tabs.className = "workspace-shell__nav";
-  currentStopFollowingViewport = followNarrowViewport(tabs);
+  currentStopFollowingViewport = followNarrowViewport((isNarrow) => {
+    narrow = isNarrow;
+    let orientation = "vertical";
+    if (isNarrow) {
+      orientation = "horizontal";
+    }
+    tabs.setAttribute("orientation", orientation);
+    showOpenLabel();
+    showShortcutsText();
+  });
 
   // `<wuik-tabs>` selects index 0 first, with no API to change it: Preview
   // is created first so the shell opens on it.
@@ -318,7 +349,7 @@ export function renderWorkspaceShell(
   currentUnsubscribeLocaleChange = onLocaleChange(() => {
     localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
     retranslateSections(tabs, sections);
-    openButton.textContent = t("shell.openStage", "Open another stage…");
+    showOpenLabel();
     // The actions' names follow the language; their keys stay.
     registerAppShortcuts(appShortcutManager);
     shortcutsPanel.manager = appShortcutManager;

@@ -237,6 +237,89 @@ describe("renderWorkspaceShell", () => {
     expect(tabs.getAttribute("orientation")).toBe("horizontal");
   });
 
+  describe("the toolbar on a narrow screen", () => {
+    let matches = false;
+    let listener: (event: { matches: boolean }) => void = () => {};
+    function stubViewport(narrow: boolean): void {
+      matches = narrow;
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn(() => ({
+          get matches() {
+            return matches;
+          },
+          addEventListener: (_: string, fn: typeof listener) => {
+            listener = fn;
+          },
+          removeEventListener: () => {},
+        })),
+      );
+    }
+    const openButton = (root: HTMLElement) =>
+      root.querySelector('[data-action="open-stage"]') as HTMLElement;
+
+    it("keeps the long text of 'Open another stage…' on a wide screen, with no separate name", () => {
+      stubViewport(false);
+      const root = document.createElement("div");
+      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      expect(openButton(root).textContent).toBe("Open another stage…");
+      expect(openButton(root).hasAttribute("aria-label")).toBe(false);
+    });
+
+    it("shows a short 'Open…' on a narrow one (the actions then fit one row), the full text staying its accessible name", () => {
+      stubViewport(true);
+      const root = document.createElement("div");
+      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      expect(openButton(root).textContent).toBe("Open…");
+      expect(openButton(root).getAttribute("aria-label")).toBe(
+        "Open another stage…",
+      );
+    });
+
+    const shortcutsButton = (root: HTMLElement) =>
+      root.querySelector('[data-action="shortcuts"]') as HTMLElement;
+
+    it("shows the shortcuts button as an icon on a narrow screen, named in full, and as text on a wide one", () => {
+      stubViewport(true);
+      const root = document.createElement("div");
+      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      expect(shortcutsButton(root).hasAttribute("icon")).toBe(true);
+      expect(shortcutsButton(root).textContent).toBe("⌨");
+      expect(shortcutsButton(root).getAttribute("aria-label")).toBe(
+        "Shortcuts",
+      );
+      listener({ matches: false });
+      expect(shortcutsButton(root).hasAttribute("icon")).toBe(false);
+      expect(shortcutsButton(root).textContent).toBe("Shortcuts");
+      expect(shortcutsButton(root).hasAttribute("aria-label")).toBe(false);
+    });
+
+    it("follows the screen as it is turned or resized, both ways", () => {
+      stubViewport(false);
+      const root = document.createElement("div");
+      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      listener({ matches: true });
+      expect(openButton(root).textContent).toBe("Open…");
+      listener({ matches: false });
+      expect(openButton(root).textContent).toBe("Open another stage…");
+      expect(openButton(root).hasAttribute("aria-label")).toBe(false);
+    });
+
+    it("follows the language too, in the short form", async () => {
+      stubViewport(true);
+      const instance = await initAppI18n();
+      await instance.changeLanguage("fr");
+      const root = document.createElement("div");
+      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      expect(openButton(root).textContent).toBe("Ouvrir…");
+      expect(openButton(root).getAttribute("aria-label")).toBe(
+        "Ouvrir un autre stage…",
+      );
+      await instance.changeLanguage("en");
+      expect(openButton(root).textContent).toBe("Open…");
+    });
+  });
+
   it("opens a dialog with the folder input from 'Open another stage…', and a successful load replaces the stage and closes it", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);

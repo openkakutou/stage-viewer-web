@@ -1,0 +1,8 @@
+- banner:
+  - text: /Stage Viewer v0\.\d+\.\d+ Dengeki_Military Subway/
+  - button "Open another stage…"
+  - button "Shortcuts"
+  - button "Switch to dark mode": Dark
+  - combobox "Language":
+    - option "English" [selected]
+    - option "Français"

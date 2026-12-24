@@ -399,17 +399,17 @@ export function renderBackgroundPreview(
   const elements = loadedStage.elements ?? [];
   if (elements.length === 0) {
     if (!hasModelLayer) {
-      const empty = document.createElement("p");
+      const empty = document.createElement("wuik-empty-state");
       empty.className = "background-preview__empty";
-      empty.textContent = t(
-        "background.noElements",
-        "No BG elements configured.",
+      empty.setAttribute(
+        "description",
+        t("background.noElements", "No BG elements configured."),
       );
       root.appendChild(empty);
       const unsubscribeLocale = onLocaleChange(() => {
-        empty.textContent = t(
-          "background.noElements",
-          "No BG elements configured.",
+        empty.setAttribute(
+          "description",
+          t("background.noElements", "No BG elements configured."),
         );
       });
       stopPlaybackByRoot.set(root, unsubscribeLocale);

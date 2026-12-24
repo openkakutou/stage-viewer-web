@@ -1,0 +1,22 @@
+- tabpanel "Preview":
+  - heading "Preview" [level=1]
+  - 'button "Help: Preview"': "?"
+  - 'group "Stage: drag it or use the arrow keys to move the camera"'
+  - slider "Timeline": "0"
+  - paragraph: "/Tick 0 · \\d+\\.\\d+ s · Loop: \\d+ ticks \\(\\d+\\.\\d+ s\\)/"
+  - button "Play"
+  - button "Step"
+  - button "Reset"
+  - text: Speed
+  - combobox "Speed":
+    - option "¼×"
+    - option "½×"
+    - option "1×" [selected]
+    - option "2×"
+  - text: View
+  - combobox "View":
+    - option "Overview"
+    - option "Game window" [selected]
+  - text: Fighters' distance
+  - slider "Fighters' distance": /\d+/
+  - text: /\d+ px/

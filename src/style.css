@@ -527,6 +527,20 @@ wuik-app-shell {
   .workspace-shell__section:not([hidden]) {
     padding: var(--wuik-space-3);
   }
+
+  /* The actions sit under the name, from the left, as one row. */
+  .workspace-shell__actions {
+    margin-left: 0;
+  }
+
+  /* A layer's row takes the width, its two actions go under it. */
+  .background-preview__item {
+    flex-wrap: wrap;
+  }
+
+  .background-preview__row {
+    flex-basis: 100%;
+  }
 }
 
 /*

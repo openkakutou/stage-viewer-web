@@ -1,0 +1,15 @@
+- dialog "Keyboard shortcuts":
+  - text: Keyboard shortcuts Play or pause P
+  - button "Rebind Play or pause"
+  - text: Step one tick .
+  - button "Rebind Step one tick"
+  - text: Back one tick ,
+  - button "Rebind Back one tick"
+  - text: Reset R
+  - button "Rebind Reset"
+  - text: Zoom in (the fighters closer) =
+  - button "Rebind Zoom in (the fighters closer)"
+  - text: Zoom out (the fighters farther) -
+  - button "Rebind Zoom out (the fighters farther)"
+  - status
+  - button "Close"
