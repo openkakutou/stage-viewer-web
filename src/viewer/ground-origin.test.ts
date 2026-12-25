@@ -16,7 +16,8 @@ describe("the ground's origin", () => {
   it("is zoffset, in [StageInfo], for a stage that writes it", () => {
     expect(groundName(bgDef())).toBe("Ground (zoffset 446)");
     expect(groundSource(bgDef())).toEqual({
-      section: "StageInfo",
+      kind: "named",
+      name: "StageInfo",
       key: "zoffset",
     });
   });
@@ -28,7 +29,8 @@ describe("the ground's origin", () => {
       "Ground (326: zoffset 446, moved by the layer with id 100)",
     );
     expect(groundSource(linked)).toEqual({
-      section: "StageInfo",
+      kind: "named",
+      name: "StageInfo",
       key: "zoffsetlink",
     });
   });
@@ -47,6 +49,10 @@ describe("the ground's origin", () => {
     });
 
     expect(groundName(model)).toBe("Ground (612, from the model's offset)");
-    expect(groundSource(model)).toEqual({ section: "Model", key: "offset" });
+    expect(groundSource(model)).toEqual({
+      kind: "named",
+      name: "Model",
+      key: "offset",
+    });
   });
 });

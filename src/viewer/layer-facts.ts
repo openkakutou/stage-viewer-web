@@ -81,7 +81,38 @@ function animationText(
   );
 }
 
-function factsOf({ layer, animation }: LayerFactsOptions): [string, string][] {
+/** What a layer's own `delta` is worth: nothing when it follows another layer, which moves it. */
+function deltaText(layer: BGElement, linkedLayer: BGElement | null): string {
+  if (layer.positionLink !== true) return pair(layer.deltaX, layer.deltaY);
+  if (linkedLayer === null) return t("layerFacts.deltaNotRead", "not read");
+  return t("layerFacts.deltaOfLink", "not read: it moves with {{name}}", {
+    name: linkedLayer.name,
+  });
+}
+
+function linkText(layer: BGElement, linkedLayer: BGElement | null): string {
+  if (layer.positionLink !== true) return no();
+  if (linkedLayer === null) {
+    return t("layerFacts.linkToNone", "yes, but no layer comes before it");
+  }
+  return linkedLayer.name;
+}
+
+function maskWindowText(maskWindow: BGElement["maskWindow"]): string {
+  if (maskWindow === null || maskWindow === undefined) return no();
+  const [x1, y1, x2, y2] = maskWindow;
+  return t(
+    "layerFacts.maskWindowValue",
+    "{{x1}}, {{y1}} to {{x2}}, {{y2}} (x from the middle of the view, the far corner left out)",
+    { x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2) },
+  );
+}
+
+function factsOf({
+  layer,
+  animation,
+  linkedLayer = null,
+}: LayerFactsOptions): [string, string][] {
   const velocityX = layer.velocityX ?? 0;
   const velocityY = layer.velocityY ?? 0;
   let velocity = no();
@@ -98,12 +129,20 @@ function factsOf({ layer, animation }: LayerFactsOptions): [string, string][] {
   return [
     [
       t("layerFacts.delta", "Moves with the camera (delta)"),
-      pair(layer.deltaX, layer.deltaY),
+      deltaText(layer, linkedLayer),
     ],
     [t("layerFacts.velocity", "Moves by itself, a tick (velocity)"), velocity],
     [t("layerFacts.sinX", "Swings sideways (sin.x)"), swing(layer.sinX)],
     [t("layerFacts.sinY", "Swings up and down (sin.y)"), swing(layer.sinY)],
     ...played,
+    [
+      t("layerFacts.positionLink", "Follows another layer (positionlink)"),
+      linkText(layer, linkedLayer),
+    ],
+    [
+      t("layerFacts.maskWindow", "Window that hides the rest (maskwindow)"),
+      maskWindowText(layer.maskWindow),
+    ],
     [t("layerFacts.id", "Id for the controllers (id)"), String(layer.id ?? 0)],
   ];
 }
@@ -136,6 +175,8 @@ function reachText({ left, right }: LayerReach): string {
 
 export interface LayerFactsOptions {
   layer: BGElement;
+  /** The layer `layer` follows with `positionlink` (`linkedLayerOf`); `null` when there is none. */
+  linkedLayer?: BGElement | null;
   groups: readonly BGCtrlDef[] | null;
   /** Opens the .def lines of the controller at `order`; without it the controllers have no such action. */
   onSeeController?: (order: number) => void;

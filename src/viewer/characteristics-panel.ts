@@ -15,20 +15,22 @@
 // from the boundary values being zero) — see
 // .vibe/decisions/002-stage-boundaries-shown-unconditionally-with-dimension-note.md.
 import { t } from "../i18n/i18n.ts";
-import type { StageData } from "../wasm/types.ts";
-import type { DefSourceRequest } from "./def-source.ts";
+import type { StageData, StageVersions } from "../wasm/types.ts";
+import { clearColorOf, clearColorText } from "./clear-color.ts";
+import type { SettingRequest } from "./def-source.ts";
 
 function unknownLabel(): string {
   return t("characteristics.unknown", "Unknown");
 }
 
 /** Asks for the lines of a section of the `.def`, with the key to mark. */
-export type SeeSource = (request: DefSourceRequest) => void;
+export type SeeSource = (request: SettingRequest) => void;
 
 export function renderCharacteristicsPanel(
   root: HTMLElement,
   stage: StageData | null,
   onSeeSource?: SeeSource,
+  versions?: StageVersions,
 ): void {
   root.replaceChildren();
   if (stage === null) return;
@@ -99,24 +101,123 @@ export function renderCharacteristicsPanel(
 
   if (onSeeSource !== undefined) {
     cameraSection.appendChild(
-      sourceButton(onSeeSource, { section: "Camera", key: "boundleft" }),
+      sourceButton(onSeeSource, {
+        kind: "named",
+        name: "Camera",
+        key: "boundleft",
+      }),
     );
     boundariesSection.appendChild(
-      sourceButton(onSeeSource, { section: "PlayerInfo", key: "leftbound" }),
+      sourceButton(onSeeSource, {
+        kind: "named",
+        name: "PlayerInfo",
+        key: "leftbound",
+      }),
     );
     groundSection.appendChild(
-      sourceButton(onSeeSource, { section: "StageInfo", key: "zoffset" }),
+      sourceButton(onSeeSource, {
+        kind: "named",
+        name: "StageInfo",
+        key: "zoffset",
+      }),
     );
   }
 
-  panel.append(name, identity, cameraSection, boundariesSection, groundSection);
+  const colorSection = buildClearColorSection(stage, onSeeSource);
+
+  panel.append(
+    name,
+    identity,
+    cameraSection,
+    boundariesSection,
+    groundSection,
+    colorSection,
+  );
+  if (versions !== undefined) {
+    panel.appendChild(buildVersionsSection(stage, versions, onSeeSource));
+  }
   root.appendChild(panel);
+}
+
+/** The colour the game fills the view with behind the layers: `bgclearcolor`, or magenta with `debugbg`. */
+function buildClearColorSection(
+  stage: StageData,
+  onSeeSource: SeeSource | undefined,
+): HTMLElement {
+  const color = clearColorOf(stage.bgDef);
+  const written = `${color.r}, ${color.g}, ${color.b}`;
+  const debug = stage.bgDef.debugBG === true;
+  let value = written;
+  if (debug) {
+    value = t(
+      "characteristics.clearColorDebug",
+      "{{color}} (magenta: debugbg is on)",
+      { color: written },
+    );
+  }
+  const section = buildBoundsSection(
+    t("characteristics.clearColorHeading", "Colour behind the layers"),
+    "characteristics-panel__clear-color",
+    [[t("characteristics.clearColor", "Colour (bgclearcolor)"), value]],
+  );
+  const swatch = document.createElement("span");
+  swatch.className = "characteristics-panel__swatch";
+  swatch.style.backgroundColor = clearColorText(color);
+  section.querySelector("dd")?.prepend(swatch);
+  if (onSeeSource !== undefined) {
+    let key = "bgclearcolor";
+    if (debug) key = "debugbg";
+    section.appendChild(
+      sourceButton(onSeeSource, { kind: "named", name: "BGDef", key }),
+    );
+  }
+  return section;
+}
+
+/** The version as the game reads it, with a word when the file writes none (the module then gives its default). */
+function versionText(numbers: number[], written: string | undefined): string {
+  const version = numbers.join(".");
+  if (written !== "") return version;
+  return t("characteristics.versionNotWritten", "{{version}} (not written)", {
+    version,
+  });
+}
+
+function buildVersionsSection(
+  stage: StageData,
+  versions: StageVersions,
+  onSeeSource: SeeSource | undefined,
+): HTMLElement {
+  const section = buildBoundsSection(
+    t("characteristics.versionsHeading", "Versions"),
+    "characteristics-panel__versions",
+    [
+      [
+        t("characteristics.mugenVersion", "MUGEN version (mugenversion)"),
+        versionText(versions.mugen, stage.mugenVersion),
+      ],
+      [
+        t("characteristics.ikemenVersion", "Ikemen GO version (ikemenversion)"),
+        versionText(versions.ikemen, stage.ikemenVersion),
+      ],
+    ],
+  );
+  if (onSeeSource !== undefined) {
+    section.appendChild(
+      sourceButton(onSeeSource, {
+        kind: "named",
+        name: "Info",
+        key: "mugenversion",
+      }),
+    );
+  }
+  return section;
 }
 
 function buildBoundsSection(
   heading: string,
   modifier: string,
-  fields: Array<[string, number]>,
+  fields: Array<[string, number | string]>,
 ): HTMLElement {
   const section = document.createElement("section");
   section.className = modifier;
@@ -143,7 +244,7 @@ function buildStat(label: string, value: string): HTMLElement {
 
 function sourceButton(
   onSeeSource: SeeSource,
-  request: DefSourceRequest,
+  request: SettingRequest,
 ): HTMLElement {
   const button = document.createElement("wuik-button");
   button.setAttribute("variant", "secondary");

@@ -181,6 +181,35 @@ describe("renderStageFileInput", () => {
     expect(resetButton.hidden).toBe(false);
   });
 
+  it("says clearly that the file chosen is not a stage when it has no [BGDef] section", async () => {
+    const root = render();
+
+    await selectFolder(root, [
+      entry("stage.def", "pack/stage.def", "[Info]\nname = A character\n"),
+    ]);
+
+    expect(status(root).textContent).toBe(
+      "stage.def is not a stage: it has no [BGDef] section.",
+    );
+    expect(dropZone(root).hasAttribute("error")).toBe(true);
+  });
+
+  it("says it in French after a live locale change", async () => {
+    await initAppI18n();
+    const root = render();
+    await selectFolder(root, [
+      entry("stage.def", "pack/stage.def", "[BGDef\nspr = x\n"),
+    ]);
+
+    const instance = await initAppI18n();
+    await instance.changeLanguage("fr");
+
+    expect(status(root).textContent).toBe(
+      "stage.def n'est pas un stage : il n'a pas de section [BGDef].",
+    );
+    await instance.changeLanguage("en");
+  });
+
   it("names the exact referenced file when the sprite sheet can't be found anywhere in the folder", async () => {
     const root = render();
 

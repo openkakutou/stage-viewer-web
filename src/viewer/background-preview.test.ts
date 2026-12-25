@@ -1595,6 +1595,19 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
     expect(plan[0]).toMatchObject({ x: 55, y: 66 });
   });
 
+  it("has the canvas filled with the colour behind the layers: black when the stage writes none, magenta with debugbg", async () => {
+    const drawComposition = vi.fn();
+    await renderAndWait(stageWithBounds([element()]), { drawComposition });
+    expect(drawComposition.mock.calls.at(-1)?.[4]).toBe("rgb(0, 0, 0)");
+
+    const debug = stageWithBounds([element()]);
+    debug.bgDef.clearColor = { r: 1, g: 2, b: 3 };
+    debug.bgDef.debugBG = true;
+    drawComposition.mockClear();
+    await renderAndWait(debug, { drawComposition });
+    expect(drawComposition.mock.calls.at(-1)?.[4]).toBe("rgb(255, 0, 255)");
+  });
+
   it("sizes the canvas to the game view times as many canvas pixels per view pixel as the stage's localcoord asks: 1280x720 art is 4 times 320x240", async () => {
     const stage = stageWithBounds([element()]);
     stage.bgDef.localCoordWidth = 1280;

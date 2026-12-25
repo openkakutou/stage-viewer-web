@@ -1,17 +1,20 @@
-// The lines of the `.def` a layer, a controller or a setting was read from,
-// found in the file's own text: the stage library does not say which line a
-// section stands on. A section is found by its header, the n-th of that name
-// as Ikemen GO reads sections; a key is the first of its name in the section.
-// Pure: no DOM.
+// The lines of the `.def` a layer, a controller, an action or a setting was
+// read from. The stage library says where each section and key stands
+// (`sectionSources`, in `SectionSource`); this module only cuts those lines out
+// of the file's text, and reads no header and no key itself. Pure: no DOM.
+import type { SectionSource } from "../wasm/types.ts";
 
-export interface DefSourceRequest {
-  /** The header's text without the brackets, e.g. `BG sky`, `StageInfo`, `BGCtrlDef wind`; case and spaces do not count. */
-  section: string;
-  /** Which of the sections of that name, from 0 (the layers of one name come in order). */
-  nth?: number;
-  /** A key of the section to mark; the section's header is marked when absent or not written. */
-  key?: string;
-}
+export type DefSourceRequest =
+  | {
+      /** The name of a section as the file writes it, case free: `StageInfo`, `Camera`, `PlayerInfo`, `Model`... */
+      kind: "named";
+      name: string;
+      /** A key of the section to mark; the section's header is marked when absent or not written. */
+      key?: string;
+    }
+  | { kind: "element"; index: number; key?: string }
+  | { kind: "ctrl"; index: number }
+  | { kind: "action"; number: number };
 
 export interface DefSource {
   /** The line of the header, 1 for the first line of the file. */
@@ -21,114 +24,65 @@ export interface DefSource {
   markedLine: number;
 }
 
-const LINE_END = /\r\n|\r|\n/;
-
-function withoutComment(line: string): string {
-  const at = line.indexOf(";");
-  if (at < 0) return line;
-  return line.slice(0, at);
+function sectionOf(
+  sections: readonly SectionSource[],
+  request: DefSourceRequest,
+): SectionSource | undefined {
+  return sections.find((section) => {
+    switch (request.kind) {
+      case "named":
+        return (
+          section.kind === "named" &&
+          section.name === request.name.toLowerCase()
+        );
+      case "element":
+        return section.kind === "element" && section.index === request.index;
+      case "ctrl":
+        return section.kind === "ctrl" && section.index === request.index;
+      case "action":
+        return section.kind === "action" && section.index === request.number;
+    }
+  });
 }
 
-function normalized(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toLowerCase();
+/** A setting: a section of a name, or an action. */
+export type SettingRequest = Extract<
+  DefSourceRequest,
+  { kind: "named" | "action" }
+>;
+
+/** The header of the section a setting is read from, for the dialog's heading. */
+export function sectionTitle(request: SettingRequest): string {
+  if (request.kind === "action") return `[Begin Action ${request.number}]`;
+  return `[${request.name}]`;
 }
 
-/** The name in a header line, or `null` when the line is not a header. */
-function headerName(line: string): string | null {
-  const match = /^\s*\[([^\]]*)\]/.exec(withoutComment(line));
-  if (match === null) return null;
-  return normalized(match[1] as string);
-}
-
+/**
+ * The lines of the section `request` names, cut out of `text` (the file as the
+ * module read it, without its byte order mark), the line of the key marked; `null`
+ * when the module read no such section.
+ */
 export function findDefSource(
   text: string,
+  sections: readonly SectionSource[],
   request: DefSourceRequest,
 ): DefSource | null {
-  const lines = text.split(LINE_END);
-  const wanted = normalized(request.section);
-  let seen = 0;
-  let start = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (headerName(lines[index] as string) !== wanted) continue;
-    if (seen === (request.nth ?? 0)) {
-      start = index;
-      break;
-    }
-    seen += 1;
-  }
-  if (start < 0) return null;
-  return sectionAt(lines, start, request.key);
-}
+  const section = sectionOf(sections, request);
+  if (section === undefined) return null;
 
-/**
- * The section of the stage's `order`-th background controller, from 0, in the
- * order of the file: the library gives a controller no name, and the names
- * after `BGCtrl` are often the same ones. A controller before any `[BGCtrlDef]`
- * belongs to no group and does not count.
- */
-export function findControllerSource(
-  text: string,
-  order: number,
-): DefSource | null {
-  const lines = text.split(LINE_END);
-  let inGroups = false;
-  let seen = 0;
-  for (const [index, line] of lines.entries()) {
-    const kind = headerName(line)?.split(" ")[0];
-    if (kind === "bgctrldef") inGroups = true;
-    if (kind !== "bgctrl" || !inGroups) continue;
-    if (seen === order) return sectionAt(lines, index);
-    seen += 1;
-  }
-  return null;
-}
-
-/** The section whose header is `lines[start]`, with the line of `key` marked. */
-function sectionAt(
-  lines: readonly string[],
-  start: number,
-  wantedKey?: string,
-): DefSource {
-  let end = start;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (headerName(lines[index] as string) !== null) break;
-    if ((lines[index] as string).trim() !== "") end = index;
+  let marked = section.firstLine;
+  if ("key" in request && request.key !== undefined) {
+    const wanted = request.key.toLowerCase();
+    const key = section.keys.find((entry) => entry.key === wanted);
+    if (key !== undefined) marked = key.line;
   }
 
-  let marked = start;
-  if (wantedKey !== undefined) {
-    const key = normalized(wantedKey);
-    for (let index = start + 1; index <= end; index += 1) {
-      const line = withoutComment(lines[index] as string);
-      const equals = line.indexOf("=");
-      if (equals < 0) continue;
-      if (normalized(line.slice(0, equals)) === key) {
-        marked = index;
-        break;
-      }
-    }
-  }
-
+  // The module ends a line at "\n" only; a "\r" before it is part of the line end.
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
   return {
-    firstLine: start + 1,
-    lastLine: end + 1,
-    text: lines.slice(start, end + 1).join("\n"),
-    markedLine: marked + 1,
+    firstLine: section.firstLine,
+    lastLine: section.lastLine,
+    text: lines.slice(section.firstLine - 1, section.lastLine).join("\n"),
+    markedLine: marked,
   };
-}
-
-/**
- * The section of the layer at `index`: its `[BG name]`, the n-th of that name
- * among the layers in the order of the file.
- */
-export function layerSourceRequest(
-  elements: readonly { name: string }[],
-  index: number,
-): DefSourceRequest {
-  const name = normalized(elements[index]?.name ?? "");
-  let nth = 0;
-  for (let before = 0; before < index; before += 1) {
-    if (normalized(elements[before]?.name ?? "") === name) nth += 1;
-  }
-  return { section: `BG ${name}`, nth };
 }

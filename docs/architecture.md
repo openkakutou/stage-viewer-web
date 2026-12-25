@@ -159,10 +159,15 @@ rather than silently picking one.
    otherwise the view prompts the user to choose among them.
 3. The chosen `.def`'s bytes are read and handed to `wasm.loadStage`,
    which calls the WebAssembly module's `OpenKakutouStage.load` and parses
-   its `{ stage, error }` JSON result into a typed `StageResult`. A stage
-   with no BG elements comes back with `elements: null` (not `[]`) — a nil
-   Go slice marshals to JSON `null`, which `StageData`'s own type reflects
-   rather than hiding.
+   its `{ stage, hasBGDef, versions, error }` result into a typed
+   `StageResult`. The module refuses no text, as Ikemen GO: a header that
+   does not close is skipped. A file that is no stage is told by `hasBGDef`
+   (no `[BGDef]` section), and `input` answers `not-a-stage`, which the
+   page says as "… is not a stage". A stage with no BG elements comes back
+   with `elements: null` (not `[]`) — a nil Go slice marshals to JSON
+   `null`, which `StageData`'s own type reflects rather than hiding.
+   `wasm.sectionSources` then gives the lines each section and key stands
+   on, which the page keeps with the stage.
 4. Once the stage loads, `input` resolves its referenced sprite sheet from
    the same gathered folder listing (see "Sprite sheet resolution" above)
    and reads its bytes too.
@@ -231,7 +236,9 @@ sequenceDiagram
     participant W as worker (stage module)
     participant B as browser's PNG decoder
     P->>W: .def (loadStage)
-    W-->>P: stage
+    W-->>P: stage, hasBGDef, versions
+    P->>W: .def (sectionSources)
+    W-->>P: the lines of each section and key
     P->>P: workspace, layer list, "Reading the sprite sheet…"
     P->>W: sprite sheet (transferred)
     W-->>P: list of its sprites
@@ -284,6 +291,31 @@ whether a wide layer covers the screen where the camera sees the farthest
 (`layer-reach.ts`), and the background controllers that act on it
 (`controllers.ts`), each with its lines of the `.def` (`def-source.ts`).
 `stage-controllers.ts` lists those of the whole stage in Details.
+
+A layer that writes `positionlink` names the layer it follows (`layer-link.ts`,
+the rule of the library's `linkOf`) and its own `delta` is said not to be read;
+one with a `maskwindow` gives it. The module places both (`drawStage`); the page
+only says them. The canvas is filled with the colour behind the layers before
+the layers are drawn (`clear-color.ts`): `bgclearcolor`, black when absent, or
+magenta with `debugbg`, as Ikemen GO fills the view (src/system.go:3706-3727).
+Details gives that colour, and the `mugenversion` and `ikemenversion` the
+library reads (`characteristics-panel.ts`).
+
+The lines of the `.def` a "See the source" button opens are not found in the
+text: the module says which lines each section and key stands on, and
+`def-source.ts` only cuts them out of the file.
+
+```mermaid
+flowchart LR
+    def[".def bytes"] --> load["load (module)"]
+    def --> lines["sectionSources (module)"]
+    load --> stage["stage, hasBGDef, versions"]
+    lines --> sections["lines of each section and key"]
+    stage --> screens["Preview, Layers, Details"]
+    sections --> cut["def-source.ts:\ncuts the lines out of the text"]
+    def --> cut
+    cut --> dialog["source dialog"]
+```
 
 A click on the stage chooses a layer:
 

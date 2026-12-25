@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-25
+
+### Added
+
+- A layer that writes `positionlink` names the layer it follows in its facts, and says its own `delta` is not read; one with a `maskwindow` gives it. The layers are placed by the library, which now follows the link: a linked layer stood at its own start, 240 px too high on rbff-south-station.
+- The stage's canvas is filled with the colour behind the layers before they are drawn: `bgclearcolor` (black when absent), or magenta with `debugbg = 1`, as Ikemen GO fills the view. It was the page's grey.
+- Details gives that colour, with a swatch and the line it is written on, and the `mugenversion` and `ikemenversion` as the game reads them (with "not written" when the file has none), in English and French.
+- A file with no `[BGDef]` section is told as "… is not a stage".
+
+### Changed
+
+- Uses the stage library v0.41.0. It refuses no text any more, as Ikemen GO (a header that does not close is skipped), so the error the page showed for a text like `[BGDef` is the "not a stage" message; the first block of an action number written twice is the one read and shown.
+- The lines of the `.def` that "See the source" opens come from the library's `sectionSources`; the page no longer reads the text to find a section. A controller written before any `[BGCtrlDef]` is counted, as the library reads it.
+
 ## [0.21.0] - 2026-12-25
 
 ### Added
@@ -226,7 +240,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.18.0...v0.19.0

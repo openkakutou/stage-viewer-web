@@ -1,5 +1,8 @@
 import type { WasmBridgeOptions } from "../wasm/bridge.ts";
-import { loadStage as defaultLoadStage } from "../wasm/stage-module.ts";
+import {
+  loadStage as defaultLoadStage,
+  sectionSources as defaultSectionSources,
+} from "../wasm/stage-module.ts";
 // Combines candidate detection (which gathered file is the stage's own
 // `.def`) with reading it and loading it through the WASM bridge, then
 // resolving the sprite sheet it references from the same already-gathered
@@ -12,7 +15,7 @@ import { loadStage as defaultLoadStage } from "../wasm/stage-module.ts";
 // backlog item 006, also resolves the stage's optional 3D model/`.hdr`
 // environment (never load-blocking, unlike the sprite sheet — see
 // ./model-assets.ts).
-import type { StageData } from "../wasm/types.ts";
+import type { SectionSource, StageData, StageVersions } from "../wasm/types.ts";
 import {
   type BasenameResolution,
   resolveFileByBasename,
@@ -74,7 +77,11 @@ export type StageFolderInputResult =
       fileName: string;
       relativePath: string;
       stage: StageData;
+      /** The `[Info]` versions as Ikemen GO reads them. */
+      versions: StageVersions;
       defBytes: Uint8Array;
+      /** The lines of each section and key of the `.def` the module read; empty when it could not say. */
+      sections: SectionSource[];
       sffFileName: string;
       sffRelativePath: string;
       /** The preview hands these to the module's worker: empty once it is shown. */
@@ -95,6 +102,8 @@ export type StageFolderInputResult =
   | { status: "needs-selection"; candidates: GatheredFile[] }
   | { status: "read-error"; fileName: string; message: string }
   | { status: "parse-error"; fileName: string; message: string }
+  /** The file has no `[BGDef]` section: it is another `.def` than a stage. */
+  | { status: "not-a-stage"; fileName: string }
   | { status: "sprite-not-found"; fileName: string; referencedName: string }
   | {
       status: "sprite-ambiguous";
@@ -117,6 +126,11 @@ export interface StageFolderInputOptions {
     defBytes: Uint8Array,
     options?: WasmBridgeOptions,
   ) => ReturnType<typeof defaultLoadStage>;
+  /** Gives the lines of each section of a `.def`. Defaults to the real module; injectable for testing. */
+  sectionSources?: (
+    defBytes: Uint8Array,
+    options?: WasmBridgeOptions,
+  ) => ReturnType<typeof defaultSectionSources>;
   /** Forwarded to the default loadStage; ignored if loadStage is overridden. */
   bridgeOptions?: WasmBridgeOptions;
 }
@@ -133,6 +147,7 @@ export async function loadStageFromChosenEntry(
 ): Promise<StageFolderInputResult> {
   const readFileBytes = options.readFileBytes ?? readFileAsBytes;
   const loadStage = options.loadStage ?? defaultLoadStage;
+  const sectionSources = options.sectionSources ?? defaultSectionSources;
   const fileName = entry.file.name;
 
   let defBytes: Uint8Array;
@@ -150,7 +165,13 @@ export async function loadStageFromChosenEntry(
   if (!loaded.ok) {
     return { status: "parse-error", fileName, message: loaded.error };
   }
+  if (!loaded.hasBGDef) {
+    return { status: "not-a-stage", fileName };
+  }
   const stage = loaded.stage;
+  const lines = await sectionSources(defBytes, options.bridgeOptions);
+  let sections: SectionSource[] = [];
+  if (lines.ok) sections = lines.sections;
 
   const spriteResolution = resolveSpriteSheet(stage.bgDef.spriteFile, files);
   if (spriteResolution.status === "not-found") {
@@ -201,7 +222,9 @@ export async function loadStageFromChosenEntry(
     fileName,
     relativePath: entry.relativePath,
     stage,
+    versions: loaded.versions,
     defBytes,
+    sections,
     sffFileName: sffEntry.file.name,
     sffRelativePath: sffEntry.relativePath,
     sffBytes,

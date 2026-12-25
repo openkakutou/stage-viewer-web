@@ -226,21 +226,65 @@ describe("loadStageFromFolderFiles — candidate resolution passthrough", () => 
 });
 
 describe("loadStageFromChosenEntry — error paths", () => {
-  it("returns a typed parse-error for a malformed .def, not a thrown exception", async () => {
-    const malformed = gathered(
+  it("says a file with no [BGDef] section is no stage, as Ikemen GO reads it: a header that does not close is skipped, not refused", async () => {
+    const unclosed = gathered(
       "stage.def",
       "stage.def",
       new Uint8Array(new TextEncoder().encode("[BGDef\nspr = x\n")),
     );
 
-    const result = await loadStageFromChosenEntry(malformed, [malformed], {
+    const result = await loadStageFromChosenEntry(unclosed, [unclosed], {
       bridgeOptions: testBridgeOptions,
     });
 
-    expect(result.status).toBe("parse-error");
-    if (result.status !== "parse-error")
-      throw new Error("expected parse-error");
-    expect(result.message.length).toBeGreaterThan(0);
+    expect(result).toEqual({ status: "not-a-stage", fileName: "stage.def" });
+  });
+
+  it("says a .def that is another file than a stage (a character's, a motif's) is no stage", async () => {
+    const other = gathered(
+      "stage.def",
+      "stage.def",
+      new Uint8Array(new TextEncoder().encode("[Info]\nname = Not a stage\n")),
+    );
+
+    const result = await loadStageFromChosenEntry(other, [other], {
+      bridgeOptions: testBridgeOptions,
+    });
+
+    expect(result).toEqual({ status: "not-a-stage", fileName: "stage.def" });
+  });
+
+  it("returns a typed parse-error when the module itself fails", async () => {
+    const def = defFile("stage.def");
+
+    const result = await loadStageFromChosenEntry(def, [def], {
+      loadStage: async () => ({ ok: false, error: "module stopped" }),
+    });
+
+    expect(result).toEqual({
+      status: "parse-error",
+      fileName: "stage.def",
+      message: "module stopped",
+    });
+  });
+
+  it("hands over the versions and the lines of each section the module read, so nothing reads the text again", async () => {
+    const def = defFile("stage.def");
+    const sff = sffFile("stage0.sff");
+
+    const result = await loadStageFromChosenEntry(def, [def, sff], {
+      bridgeOptions: testBridgeOptions,
+    });
+
+    if (result.status !== "success") throw new Error("expected success");
+    expect(result.versions).toEqual({ mugen: [0, 5], ikemen: [0, 0, 0] });
+    const bgdef = result.sections.find(
+      (section) => section.kind === "named" && section.name === "bgdef",
+    );
+    expect(bgdef?.keys.map(({ key }) => key)).toContain("spr");
+    expect(
+      result.sections.filter(({ kind }) => kind === "element"),
+    ).toHaveLength(3);
   });
 
   it("returns a typed read-error when the .def bytes can't be read", async () => {
@@ -275,13 +319,12 @@ describe("loadStageFromChosenEntry — error paths", () => {
   });
 
   it("reports a named (empty) reference when the stage has no sprite sheet key at all", async () => {
-    // A zero-value Stage is valid per `stage`'s own docs — a `.def` with no
-    // [BGDef] "spr" key parses successfully with an empty spriteFile,
-    // rather than erroring. Nothing was actually referenced to resolve.
+    // A [BGDef] with no "spr" key reads an empty spriteFile: nothing was
+    // actually referenced to resolve.
     const bare = gathered(
       "stage.def",
       "stage.def",
-      new Uint8Array(new TextEncoder().encode("[Info]\nname = Bare Stage\n")),
+      new Uint8Array(new TextEncoder().encode("[BGDef]\nzoffsetlink = 1\n")),
     );
 
     const result = await loadStageFromChosenEntry(bare, [bare], {

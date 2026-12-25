@@ -15,6 +15,7 @@
     "errorNoCandidate": "No .def file found in this folder — expected one like stage.def.",
     "errorReadFile": "Could not read {{fileName}}: {{message}}",
     "errorParseFile": "Could not parse {{fileName}}: {{message}}",
+    "errorNotAStage": "{{fileName}} is not a stage: it has no [BGDef] section.",
     "errorSpriteNotReferenced": "{{fileName}} doesn't reference a sprite sheet.",
     "errorSpriteNotFound": "{{fileName}} references \"{{referencedName}}\", but that file wasn't found anywhere in the folder.",
     "errorSpriteAmbiguous": "{{fileName}} references \"{{referencedName}}\", but {{count}} files in the folder share that name — could not tell which one to use.",
@@ -36,7 +37,14 @@
     "top": "Top",
     "bottom": "Bottom",
     "dimension3D": "This is a 3D stage — Top and Bottom bounds apply.",
-    "dimension2D": "This is a 2D stage — Top and Bottom bounds are not used."
+    "dimension2D": "This is a 2D stage — Top and Bottom bounds are not used.",
+    "clearColorHeading": "Colour behind the layers",
+    "clearColor": "Colour (bgclearcolor)",
+    "clearColorDebug": "{{color}} (magenta: debugbg is on)",
+    "versionsHeading": "Versions",
+    "mugenVersion": "MUGEN version (mugenversion)",
+    "ikemenVersion": "Ikemen GO version (ikemenversion)",
+    "versionNotWritten": "{{version}} (not written)"
   },
   "background": {
     "modeBadge3D": "3D preview",
@@ -177,7 +185,13 @@
     "covers": "covers the screen",
     "shortBoth": "its picture is {{left}} px short on the left, {{right}} px on the right",
     "shortLeft": "its picture is {{left}} px short on the left",
-    "shortRight": "its picture is {{right}} px short on the right"
+    "shortRight": "its picture is {{right}} px short on the right",
+    "positionLink": "Follows another layer (positionlink)",
+    "linkToNone": "yes, but no layer comes before it",
+    "maskWindow": "Window that hides the rest (maskwindow)",
+    "maskWindowValue": "{{x1}}, {{y1}} to {{x2}}, {{y2}} (x from the middle of the view, the far corner left out)",
+    "deltaNotRead": "not read",
+    "deltaOfLink": "not read: it moves with {{name}}"
   },
   "marks": {
     "switch": "Ground, fighters and bounds",

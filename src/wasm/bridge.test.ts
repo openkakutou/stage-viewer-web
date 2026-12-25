@@ -10,6 +10,7 @@ import {
   openStage,
   resetWasmBridgeForTests,
   resolveSheetSprite,
+  sectionSources,
   setStageSprites,
   sheetSpritePNG,
 } from "./bridge.ts";
@@ -128,6 +129,9 @@ describe("loadStage", () => {
       trans: null,
       alpha: null,
       mask: null,
+      // stage v0.41: no positionlink and no maskwindow written.
+      positionLink: false,
+      maskWindow: null,
     });
   });
 
@@ -210,16 +214,36 @@ describe("loadStage", () => {
     });
   });
 
-  it("returns a typed error, not a thrown exception, for malformed .def bytes", async () => {
-    const malformed = new Uint8Array(
+  it("refuses no text, as Ikemen GO: a header that does not close is skipped, and hasBGDef says the file is no stage", async () => {
+    const unclosed = new Uint8Array(
       new TextEncoder().encode("[BGDef\nspr = x\n"),
     );
 
-    const result = await loadStage(malformed, testOptions);
+    const result = await loadStage(unclosed, testOptions);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("expected error result");
-    expect(result.error.length).toBeGreaterThan(0);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.hasBGDef).toBe(false);
+  });
+
+  it("says a file with a [BGDef] section is a stage, with the versions Ikemen GO reads", async () => {
+    const result = await loadStage(defBytes, testOptions);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.hasBGDef).toBe(true);
+    expect(result.versions).toEqual({ mugen: [0, 5], ikemen: [0, 0, 0] });
+  });
+
+  it("reads the versions written in [Info]", async () => {
+    const written = new TextEncoder().encode(
+      "[Info]\nmugenversion = 1.1\nikemenversion = 0.99.1\n[BGDef]\nspr = a.sff\n",
+    );
+
+    const result = await loadStage(new Uint8Array(written), testOptions);
+
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.versions).toEqual({ mugen: [1, 1], ikemen: [0, 99, 1] });
   });
 
   it("returns an empty-but-typed stage, not an error, for empty input", async () => {
@@ -235,17 +259,6 @@ describe("loadStage", () => {
     // A nil Go slice marshals to JSON `null`, not `[]` — see the `elements`
     // field's own doc comment in types.ts.
     expect(result.stage.elements).toBeNull();
-  });
-
-  it("still works on a later call after a prior call errored", async () => {
-    const malformed = new Uint8Array(
-      new TextEncoder().encode("[BGDef\nspr = x\n"),
-    );
-    const errorResult = await loadStage(malformed, testOptions);
-    expect(errorResult.ok).toBe(false);
-
-    const okResult = await loadStage(defBytes, testOptions);
-    expect(okResult.ok).toBe(true);
   });
 
   it("does not re-fetch or re-instantiate the module on a second call", async () => {
@@ -524,6 +537,88 @@ describe("resolveSheetSprite", () => {
     closeSheet(handle);
 
     expect(resolveSheetSprite(handle, 0, 0).ok).toBe(false);
+  });
+});
+
+describe("what the library reads of a layer and of the background", () => {
+  const written = [
+    "[Info]",
+    "mugenversion = 1.1",
+    "[BGDef]",
+    "spr = a.sff",
+    "bgclearcolor = 10, 20, 30",
+    "debugbg = 1",
+    "",
+    "[BG back]",
+    "type = normal",
+    "start = 0, 100",
+    "",
+    "[BG linked]",
+    "type = normal",
+    "positionlink = 1",
+    "maskwindow = -50, 10, 50, 90",
+  ].join("\n");
+
+  it("gives the clear colour, debugbg, positionlink and maskwindow as the library reads them", async () => {
+    const result = await loadStage(
+      new Uint8Array(new TextEncoder().encode(written)),
+      testOptions,
+    );
+
+    if (!result.ok) throw new Error("expected ok result");
+    expect(result.stage.bgDef.clearColor).toEqual({ r: 10, g: 20, b: 30 });
+    expect(result.stage.bgDef.debugBG).toBe(true);
+    const [back, linked] = result.stage.elements ?? [];
+    expect(back?.positionLink).toBe(false);
+    expect(back?.maskWindow).toBeNull();
+    expect(linked?.positionLink).toBe(true);
+    expect(linked?.maskWindow).toEqual([-50, 10, 50, 90]);
+  });
+});
+
+describe("sectionSources", () => {
+  it("gives the lines of each section and key the library read, in file order", async () => {
+    const text = "[Info]\nname = x\n\n[BG a]\ntype = normal\nstart = 1,2\n";
+
+    const result = await sectionSources(
+      new Uint8Array(new TextEncoder().encode(text)),
+      testOptions,
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      sections: [
+        {
+          kind: "named",
+          name: "info",
+          index: 0,
+          firstLine: 1,
+          lastLine: 2,
+          keys: [{ key: "name", line: 2 }],
+        },
+        {
+          kind: "element",
+          name: "a",
+          index: 0,
+          firstLine: 4,
+          lastLine: 6,
+          keys: [
+            { key: "type", line: 5 },
+            { key: "start", line: 6 },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("makes a typed error of an export that answered nothing", async () => {
+    await loadStage(defBytes, testOptions);
+    makeExportReturnNothing("sectionSources");
+
+    const result = await sectionSources(defBytes, testOptions);
+
+    expect(result.ok).toBe(false);
+    vi.restoreAllMocks();
   });
 });
 

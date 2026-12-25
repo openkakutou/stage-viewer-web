@@ -71,6 +71,10 @@ export interface DrawnLayer {
 /** Stage-level settings (`[BGDef]`, `[StageInfo]`, `[Camera]` sections). */
 export interface BGdef {
   spriteFile: string;
+  /** The colour behind the layers (`bgclearcolor`), black when absent (stage v0.41+). */
+  clearColor?: { r: number; g: number; b: number };
+  /** `debugbg`: the colour behind the layers is magenta whatever `clearColor` says (stage v0.41+). */
+  debugBG?: boolean;
   localCoordWidth: number;
   localCoordHeight: number;
   zOffset: number;
@@ -183,6 +187,10 @@ export interface BGElement {
   mask?: number | null;
   /** True when the layer floors the camera position, as Ikemen GO does for a stage of an old MUGEN version (stage v0.37+). */
   roundPos?: boolean;
+  /** `positionlink`: the layer follows the nearest one before it that has none; the module applies it when it places the layers (stage v0.41+). */
+  positionLink?: boolean;
+  /** `maskwindow` as written (x1, y1, x2, y2, x from the middle of the view, the far corner left out); `null` when absent (stage v0.41+). */
+  maskWindow?: [number, number, number, number] | null;
   /** The layer's `[BG x]` video, `null` when it has none (not drawn by this viewer). */
   video?: unknown;
 }
@@ -219,6 +227,8 @@ export interface BGCtrl {
 
 /** One `[BGCtrlDef <name>]` group and the `[BGCtrl <n>]` blocks following it. */
 export interface BGCtrlDef {
+  /** True for the controllers a file writes before its first `[BGCtrlDef]`, read as a first group (stage v0.41+). */
+  noHeader?: boolean;
   name: string;
   ctrlIds: number[] | null;
   /** Ticks after which the group's own tick wraps; `0` for no loop. */
@@ -283,6 +293,9 @@ export interface PlayerStartZ {
 
 /** The full stage graph returned by `OpenKakutouStage.load`. */
 export interface StageData {
+  /** `[Info]` `mugenversion` and `ikemenversion` as written, empty when absent (stage v0.41+). */
+  mugenVersion?: string;
+  ikemenVersion?: string;
   /** `[Info]` `name` — empty string when the stage's `.def` doesn't set it. */
   name: string;
   /** `[Info]` `author` — empty string when the stage's `.def` doesn't set it. */
@@ -324,8 +337,34 @@ export interface StageData {
  * a thrown exception.
  */
 export type StageResult =
-  | { ok: true; stage: StageData }
+  | {
+      ok: true;
+      stage: StageData;
+      /** Whether the file has a `[BGDef]` section, which tells a stage from another `.def`. */
+      hasBGDef: boolean;
+      versions: StageVersions;
+    }
   | { ok: false; error: string };
+
+/** The versions of `[Info]` as Ikemen GO reads them: `[0, 5]` and `[0, 0, 0]` when absent. */
+export interface StageVersions {
+  mugen: [number, number];
+  ikemen: [number, number, number];
+}
+
+/** The lines a section of the `.def` stands on, and those of the keys the module read in it (lines count from 1). */
+export interface SectionSource {
+  /** `named` ([Info], [Camera]...), `element` ([BG name]), `ctrldef`, `ctrl` or `action`. */
+  kind: "named" | "element" | "ctrldef" | "ctrl" | "action";
+  /** The lower case name of a named section, else the text after the keyword. */
+  name: string;
+  /** The place in `stage.elements`, in `stage.bgCtrlDefs`, among all the controllers, or the action's number; 0 for a named section. */
+  index: number;
+  firstLine: number;
+  /** The last line that is not blank. */
+  lastLine: number;
+  keys: { key: string; line: number }[];
+}
 
 /** One sprite's metadata within a sprite sheet — position, size, palette reference. */
 export interface Sprite {

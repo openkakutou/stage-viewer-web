@@ -43,7 +43,8 @@ export function defaultDrawComposition(
   canvas: HTMLCanvasElement,
   plan: DrawCommand[],
   selectedElementIndex: number | null,
-  hasModelLayer = false,
+  hasModelLayer: boolean,
+  backdrop: string,
 ): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -55,11 +56,9 @@ export function defaultDrawComposition(
     // wherever no 2D sprite covers a pixel.
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   } else {
-    const surfaceColor =
-      getComputedStyle(canvas)
-        .getPropertyValue("--wuik-color-surface")
-        .trim() || "#e5e5e5";
-    ctx.fillStyle = surfaceColor;
+    // The game fills the view with the stage's colour before it draws a layer
+    // (src/system.go:3706-3727), where a layer that does not cover it shows it.
+    ctx.fillStyle = backdrop;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 

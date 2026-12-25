@@ -104,6 +104,12 @@ function formatErrorMessage(result: ErrorResult): string {
         "Could not parse {{fileName}}: {{message}}",
         { fileName: result.fileName, message: result.message },
       );
+    case "not-a-stage":
+      return t(
+        "input.errorNotAStage",
+        "{{fileName}} is not a stage: it has no [BGDef] section.",
+        { fileName: result.fileName },
+      );
     case "sprite-not-found":
       return result.referencedName === ""
         ? t(

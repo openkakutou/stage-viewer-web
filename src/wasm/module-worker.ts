@@ -26,6 +26,7 @@ const feeds = new Map<number, SpriteFeed>();
 const calls: ModuleCalls = {
   ensureGoRuntimeReady: () => bridge.ensureGoRuntimeReady(options),
   loadStage: (defBytes) => bridge.loadStage(defBytes, options),
+  sectionSources: (defBytes) => bridge.sectionSources(defBytes, options),
   openStage: (stage) => bridge.openStage(stage, options),
   setStageSprites: (handle, sprites) =>
     bridge.setStageSprites(handle, sprites, options),

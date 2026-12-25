@@ -195,7 +195,7 @@ describe("renderCharacteristicsPanel, the ground and the source of the settings"
     expect(ground?.textContent).toContain("300");
   });
 
-  it("offers the lines of [Camera], [PlayerInfo] and [StageInfo] when it is given a way to show them", () => {
+  it("offers the lines of [Camera], [PlayerInfo], [StageInfo] and of the colour behind the layers when it is given a way to show them", () => {
     const root = document.createElement("div");
     const onSeeSource = vi.fn();
 
@@ -209,12 +209,150 @@ describe("renderCharacteristicsPanel, the ground and the source of the settings"
       "See the source",
       "See the source",
       "See the source",
+      "See the source",
     ]);
     expect(onSeeSource.mock.calls.map((call) => call[0])).toEqual([
-      { section: "Camera", key: "boundleft" },
-      { section: "PlayerInfo", key: "leftbound" },
-      { section: "StageInfo", key: "zoffset" },
+      { kind: "named", name: "Camera", key: "boundleft" },
+      { kind: "named", name: "PlayerInfo", key: "leftbound" },
+      { kind: "named", name: "StageInfo", key: "zoffset" },
+      { kind: "named", name: "BGDef", key: "bgclearcolor" },
     ]);
+  });
+
+  describe("the colour behind the layers", () => {
+    function colourOf(root: HTMLElement): string | undefined {
+      return root.querySelector(".characteristics-panel__clear-color dd")
+        ?.textContent;
+    }
+
+    it("is black, 0, 0, 0, for a stage that writes none", () => {
+      const root = document.createElement("div");
+
+      renderCharacteristicsPanel(root, stageWith());
+
+      expect(colourOf(root)).toBe("0, 0, 0");
+    });
+
+    it("is the bgclearcolor the stage writes, with a swatch of it", () => {
+      const root = document.createElement("div");
+      const stage = stageWith();
+      stage.bgDef.clearColor = { r: 10, g: 20, b: 30 };
+
+      renderCharacteristicsPanel(root, stage);
+
+      expect(colourOf(root)).toBe("10, 20, 30");
+      const swatch = root.querySelector<HTMLElement>(
+        ".characteristics-panel__swatch",
+      );
+      expect(swatch?.style.backgroundColor).toBe("rgb(10, 20, 30)");
+    });
+
+    it("is magenta, as the game shows it, when debugbg is on, whatever bgclearcolor says, and the source to see is debugbg", () => {
+      const root = document.createElement("div");
+      const onSeeSource = vi.fn();
+      const stage = stageWith();
+      stage.bgDef.clearColor = { r: 10, g: 20, b: 30 };
+      stage.bgDef.debugBG = true;
+
+      renderCharacteristicsPanel(root, stage, onSeeSource);
+
+      expect(colourOf(root)).toBe("255, 0, 255 (magenta: debugbg is on)");
+      root
+        .querySelector<HTMLElement>(
+          ".characteristics-panel__clear-color .characteristics-panel__source",
+        )
+        ?.click();
+      expect(onSeeSource).toHaveBeenCalledWith({
+        kind: "named",
+        name: "BGDef",
+        key: "debugbg",
+      });
+    });
+  });
+
+  describe("the versions", () => {
+    it("gives the versions of [Info] as Ikemen GO reads them, with the lines they are written on", () => {
+      const root = document.createElement("div");
+      const onSeeSource = vi.fn();
+
+      renderCharacteristicsPanel(root, stageWith(), onSeeSource, {
+        mugen: [1, 1],
+        ikemen: [0, 99, 1],
+      });
+
+      const rows = [
+        ...root.querySelectorAll(".characteristics-panel__versions dl > div"),
+      ].map((row) => [
+        row.querySelector("dt")?.textContent,
+        row.querySelector("dd")?.textContent,
+      ]);
+      expect(rows).toEqual([
+        ["MUGEN version (mugenversion)", "1.1"],
+        ["Ikemen GO version (ikemenversion)", "0.99.1"],
+      ]);
+      root
+        .querySelector<HTMLElement>(
+          ".characteristics-panel__versions .characteristics-panel__source",
+        )
+        ?.click();
+      expect(onSeeSource).toHaveBeenCalledWith({
+        kind: "named",
+        name: "Info",
+        key: "mugenversion",
+      });
+    });
+
+    it("says a version the file does not write is read as the default, not written", () => {
+      const root = document.createElement("div");
+      const stage = stageWith({ mugenVersion: "1.1", ikemenVersion: "" });
+
+      renderCharacteristicsPanel(root, stage, undefined, {
+        mugen: [1, 1],
+        ikemen: [0, 0, 0],
+      });
+
+      const values = [
+        ...root.querySelectorAll(".characteristics-panel__versions dd"),
+      ].map((value) => value.textContent);
+      expect(values).toEqual(["1.1", "0.0.0 (not written)"]);
+    });
+
+    it("is not shown when the page has none to give", () => {
+      const root = document.createElement("div");
+
+      renderCharacteristicsPanel(root, stageWith());
+
+      expect(root.querySelector(".characteristics-panel__versions")).toBeNull();
+    });
+
+    it("is said in French", async () => {
+      const root = document.createElement("div");
+      const instance = await initAppI18n();
+      await instance.changeLanguage("fr");
+      const stage = stageWith();
+      stage.bgDef.debugBG = true;
+
+      renderCharacteristicsPanel(root, stage, undefined, {
+        mugen: [1, 1],
+        ikemen: [0, 0, 0],
+      });
+
+      expect(
+        root.querySelector(".characteristics-panel__versions h3")?.textContent,
+      ).toBe("Versions");
+      expect(
+        root.querySelector(".characteristics-panel__versions dt")?.textContent,
+      ).toBe("Version de MUGEN (mugenversion)");
+      expect(
+        root.querySelector(".characteristics-panel__clear-color h3")
+          ?.textContent,
+      ).toBe("Couleur derrière les calques");
+      expect(
+        root.querySelector(".characteristics-panel__clear-color dd")
+          ?.textContent,
+      ).toBe("255, 0, 255 (magenta : debugbg est actif)");
+      await instance.changeLanguage("en");
+    });
   });
 
   it("names the ground and the source in French", async () => {

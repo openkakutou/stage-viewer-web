@@ -98,8 +98,48 @@ describe("buildLayerFacts", () => {
       "Moves by itself, a tick (velocity)": "-1.5, 0",
       "Swings sideways (sin.x)": "no",
       "Swings up and down (sin.y)": "10 either way, every 120 ticks, from 90°",
+      "Follows another layer (positionlink)": "no",
+      "Window that hides the rest (maskwindow)": "no",
       "Id for the controllers (id)": "3",
     });
+  });
+
+  it("names the layer a linked layer follows, and says its own delta is not read, as Ikemen GO takes the delta of the layer it follows", () => {
+    const element = buildLayerFacts({
+      layer: layer({ name: "shadow", positionLink: true }),
+      linkedLayer: layer({ name: "floor" }),
+      groups: null,
+    });
+
+    expect(facts(element)["Follows another layer (positionlink)"]).toBe(
+      "floor",
+    );
+    expect(facts(element)["Moves with the camera (delta)"]).toBe(
+      "not read: it moves with floor",
+    );
+  });
+
+  it("says a linked layer that has no layer to follow follows none", () => {
+    const element = buildLayerFacts({
+      layer: layer({ positionLink: true }),
+      linkedLayer: null,
+      groups: null,
+    });
+
+    expect(facts(element)["Follows another layer (positionlink)"]).toBe(
+      "yes, but no layer comes before it",
+    );
+  });
+
+  it("gives the mask window as written, with how its corners count", () => {
+    const element = buildLayerFacts({
+      layer: layer({ maskWindow: [-50, 10, 50, 90] }),
+      groups: null,
+    });
+
+    expect(facts(element)["Window that hides the rest (maskwindow)"]).toBe(
+      "-50, 10 to 50, 90 (x from the middle of the view, the far corner left out)",
+    );
   });
 
   it("says a layer with no velocity does not move by itself", () => {

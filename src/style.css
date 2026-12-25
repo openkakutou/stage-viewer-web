@@ -771,8 +771,10 @@ wuik-app-shell {
 }
 
 .characteristics-panel__camera-bounds dl,
+.characteristics-panel__clear-color dl,
 .characteristics-panel__ground dl,
-.characteristics-panel__stage-boundaries dl {
+.characteristics-panel__stage-boundaries dl,
+.characteristics-panel__versions dl {
   display: flex;
   flex-wrap: wrap;
   gap: var(--wuik-space-5);
@@ -780,8 +782,10 @@ wuik-app-shell {
 }
 
 .characteristics-panel__camera-bounds h3,
+.characteristics-panel__clear-color h3,
 .characteristics-panel__ground h3,
-.characteristics-panel__stage-boundaries h3 {
+.characteristics-panel__stage-boundaries h3,
+.characteristics-panel__versions h3 {
   margin: 0 0 var(--wuik-space-2);
   font-size: var(--wuik-font-size-base);
   font-weight: var(--wuik-font-weight-medium);
@@ -802,6 +806,15 @@ wuik-app-shell {
   margin: 0;
   font-size: var(--wuik-font-size-lg);
   font-weight: var(--wuik-font-weight-medium);
+}
+
+.characteristics-panel__swatch {
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  margin-inline-end: var(--wuik-space-2);
+  vertical-align: middle;
+  border: var(--wuik-border-width) solid var(--wuik-color-border);
 }
 
 .characteristics-panel__dimension {
@@ -951,7 +964,7 @@ wuik-app-shell {
   background: var(--wuik-color-surface);
   color: var(--wuik-color-text-muted);
   font-size: var(--wuik-font-size-xs);
-  border: 1px solid var(--wuik-color-border);
+  border: var(--wuik-border-width) solid var(--wuik-color-border);
   border-radius: var(--wuik-space-1);
   pointer-events: none;
 }

@@ -19,6 +19,9 @@ import type { BGCamera, BGView, Sprite, StageData } from "./types.ts";
 export interface ModuleCalls {
   ensureGoRuntimeReady(): Promise<void>;
   loadStage(defBytes: Uint8Array): ReturnType<typeof bridge.loadStage>;
+  sectionSources(
+    defBytes: Uint8Array,
+  ): ReturnType<typeof bridge.sectionSources>;
   openStage(stage: StageData): Promise<bridge.OpenStageResult>;
   setStageSprites(
     handle: number,
@@ -239,6 +242,14 @@ export function loadStage(
 ): ReturnType<ModuleCalls["loadStage"]> {
   if (isInThread(options)) return bridge.loadStage(defBytes, options);
   return client.call("loadStage", [defBytes]);
+}
+
+export function sectionSources(
+  defBytes: Uint8Array,
+  options?: WasmBridgeOptions,
+): ReturnType<ModuleCalls["sectionSources"]> {
+  if (isInThread(options)) return bridge.sectionSources(defBytes, options);
+  return client.call("sectionSources", [defBytes]);
 }
 
 export function openStage(

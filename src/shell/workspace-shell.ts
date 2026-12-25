@@ -29,11 +29,10 @@ import {
 } from "../viewer/background-preview.ts";
 import { renderCharacteristicsPanel } from "../viewer/characteristics-panel.ts";
 import {
-  type DefSource,
   type DefSourceRequest,
-  findControllerSource,
+  type SettingRequest,
   findDefSource,
-  layerSourceRequest,
+  sectionTitle,
 } from "../viewer/def-source.ts";
 import { renderFilesPanel } from "../viewer/files-panel.ts";
 import { buildStageControllers } from "../viewer/stage-controllers.ts";
@@ -344,25 +343,23 @@ export function renderWorkspaceShell(
   // The lines of the .def a layer or a setting was read from, in a popup.
   const sourceDialog = createDefSourceDialog();
   shell.appendChild(sourceDialog.element);
-  function showSource(
-    heading: string,
-    find: (text: string) => DefSource | null,
-  ): void {
+  function showSource(heading: string, request: DefSourceRequest): void {
     const text = new TextDecoder().decode(currentLoaded.defBytes);
-    sourceDialog.show(heading, currentLoaded.fileName, find(text));
+    const source = findDefSource(text, currentLoaded.sections, request);
+    sourceDialog.show(heading, currentLoaded.fileName, source);
   }
   function seeControllerSource(order: number): void {
-    showSource(
-      t("defSource.headingController", "Source of the controller"),
-      (text) => findControllerSource(text, order),
-    );
+    showSource(t("defSource.headingController", "Source of the controller"), {
+      kind: "ctrl",
+      index: order,
+    });
   }
-  function seeSettingSource(request: DefSourceRequest): void {
+  function seeSettingSource(request: SettingRequest): void {
     showSource(
       t("defSource.headingSection", "Source of {{name}}", {
-        name: `[${request.section}]`,
+        name: sectionTitle(request),
       }),
-      (text) => findDefSource(text, request),
+      request,
     );
   }
   function seeLayerSource(index: number): void {
@@ -371,7 +368,7 @@ export function renderWorkspaceShell(
       t("defSource.headingLayer", "Source of the layer {{name}}", {
         name: elements[index]?.name ?? "",
       }),
-      (text) => findDefSource(text, layerSourceRequest(elements, index)),
+      { kind: "element", index },
     );
   }
 
@@ -405,6 +402,7 @@ export function renderWorkspaceShell(
       details.container,
       currentLoaded.stage,
       seeSettingSource,
+      currentLoaded.versions,
     );
     details.container.appendChild(
       buildStageControllers({

@@ -61,10 +61,12 @@ import {
 // layer failing rather than a selection).
 import { defaultDrawComposition } from "./canvas-draw.ts";
 import { buildChosenLayerLine } from "./chosen-layer.ts";
-import type { DefSourceRequest } from "./def-source.ts";
+import { clearColorOf, clearColorText } from "./clear-color.ts";
+import type { SettingRequest } from "./def-source.ts";
 import { createDrawPacer } from "./draw-pacer.ts";
 import { groundSource } from "./ground-origin.ts";
 import { buildLayerFacts } from "./layer-facts.ts";
+import { linkedLayerOf } from "./layer-link.ts";
 import { buildLayerList, layerName } from "./layer-list.ts";
 import {
   type ReadSpritePixel,
@@ -132,6 +134,8 @@ export interface BackgroundPreviewOptions {
     plan: DrawCommand[],
     selectedElementIndex: number | null,
     hasModelLayer: boolean,
+    /** The CSS colour behind the layers (`bgclearcolor`, magenta with `debugbg`). */
+    backdrop: string,
   ) => void;
   /** Schedules the next playback tick. Defaults to the real global; injectable for deterministic testing. */
   requestAnimationFrame?: (callback: FrameRequestCallback) => number;
@@ -151,7 +155,7 @@ export interface BackgroundPreviewOptions {
   /** Opens the `.def` lines of a background controller, by its place in the file. */
   onSeeController?: (order: number) => void;
   /** Opens the `.def` lines of a setting of the stage; without it the marks have no such action. */
-  onSeeSetting?: (request: DefSourceRequest) => void;
+  onSeeSetting?: (request: SettingRequest) => void;
   /** Shows the Layers section; without it the line of the chosen layer has no such action. */
   onShowInLayers?: () => void;
   /** Reads the pixel a layer has at a point of the canvas. Defaults to the real canvas; injectable for testing. */
@@ -454,10 +458,10 @@ export function renderBackgroundPreview(
     let sources: HTMLElement | null = null;
     const { onSeeSetting } = options;
     if (onSeeSetting !== undefined) {
-      const requests: Record<MarkedSetting, DefSourceRequest> = {
+      const requests: Record<MarkedSetting, SettingRequest> = {
         ground: groundSource(loadedStage.bgDef),
-        walls: { section: "PlayerInfo", key: "leftbound" },
-        camera: { section: "Camera", key: "boundleft" },
+        walls: { kind: "named", name: "PlayerInfo", key: "leftbound" },
+        camera: { kind: "named", name: "Camera", key: "boundleft" },
       };
       sources = buildMarksSources(
         (setting) => onSeeSetting(requests[setting]),
@@ -611,6 +615,7 @@ export function renderBackgroundPreview(
   }
 
   const drawComposition = options.drawComposition ?? defaultDrawComposition;
+  const backdrop = clearColorText(clearColorOf(loadedStage.bgDef));
 
   const panel = document.createElement("div");
   panel.className = "background-preview";
@@ -857,7 +862,13 @@ export function renderBackgroundPreview(
       lastCanvasHeight = height;
     }
 
-    drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+    drawComposition(
+      canvas,
+      plan,
+      selectedElementIndex,
+      hasModelLayer,
+      backdrop,
+    );
     if (plan.length > 0 || decodingDone) canvas.hidden = false;
     // Some of a picture may look like nothing (a cloud on a white page): the
     // stage says it is loading in its middle until the picture is whole.
@@ -994,7 +1005,7 @@ export function renderBackgroundPreview(
   let onSeeAnimation: ((actionNumber: number) => void) | undefined;
   if (onSeeSetting !== undefined) {
     onSeeAnimation = (actionNumber) =>
-      onSeeSetting({ section: `Begin Action ${actionNumber}` });
+      onSeeSetting({ kind: "action", number: actionNumber });
   }
   const layerList = buildLayerList({
     elements,
@@ -1003,8 +1014,10 @@ export function renderBackgroundPreview(
     factsOf: (index) => {
       const layer = elements[index];
       if (layer === undefined) return null;
+      const linkIndex = linkedLayerOf(elements, index);
       return buildLayerFacts({
         layer,
+        linkedLayer: linkIndex === null ? null : (elements[linkIndex] ?? null),
         groups: loadedStage.bgCtrlDefs,
         animation: loadedStage.animations?.[String(layer.actionNumber)],
         onSeeAnimation,
@@ -1031,7 +1044,13 @@ export function renderBackgroundPreview(
     chosenIndex = index;
     // The model has no outline: selecting its row only marks the row.
     selectedElementIndex = index === MODEL_LAYER ? null : index;
-    drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+    drawComposition(
+      canvas,
+      plan,
+      selectedElementIndex,
+      hasModelLayer,
+      backdrop,
+    );
   }
 
   /** Asks the module where a layer is for the two cameras that see the farthest. */

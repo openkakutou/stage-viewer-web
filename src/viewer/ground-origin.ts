@@ -3,7 +3,7 @@
 // start of the layer `zoffsetlink` names, or the place of a 3D model.
 import { t } from "../i18n/i18n.ts";
 import type { BGdef } from "../wasm/types.ts";
-import type { DefSourceRequest } from "./def-source.ts";
+import type { SettingRequest } from "./def-source.ts";
 
 type Origin = "zoffset" | "link" | "model";
 
@@ -45,13 +45,13 @@ export function groundName(bgDef: BGdef): string {
 }
 
 /** The line of the `.def` the ground is written on. */
-export function groundSource(bgDef: BGdef): DefSourceRequest {
+export function groundSource(bgDef: BGdef): SettingRequest {
   switch (originOf(bgDef)) {
     case "link":
-      return { section: "StageInfo", key: "zoffsetlink" };
+      return { kind: "named", name: "StageInfo", key: "zoffsetlink" };
     case "model":
-      return { section: "Model", key: "offset" };
+      return { kind: "named", name: "Model", key: "offset" };
     default:
-      return { section: "StageInfo", key: "zoffset" };
+      return { kind: "named", name: "StageInfo", key: "zoffset" };
   }
 }

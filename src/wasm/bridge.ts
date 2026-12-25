@@ -18,10 +18,12 @@ import type {
   BGCamera,
   BGView,
   DrawnLayer,
+  SectionSource,
   SheetSprite,
   Sprite,
   StageData,
   StageResult,
+  StageVersions,
 } from "./types.ts";
 
 const DEFAULT_WASM_EXEC_URL = "./wasm/wasm_exec.js";
@@ -36,6 +38,14 @@ interface GoRuntime {
 /** The `{stage, error}` shape returned synchronously by `OpenKakutouStage.load`. */
 interface RawLoadResult {
   stage: string | null;
+  hasBGDef: boolean;
+  versions: StageVersions;
+  error: string | null;
+}
+
+/** The `{sections, error}` shape returned synchronously by `OpenKakutouStage.sectionSources`. */
+interface RawSectionSourcesResult {
+  sections: string | null;
   error: string | null;
 }
 
@@ -80,6 +90,7 @@ interface RawSpriteResult {
 // Every export may answer `null` after a recovered internal error.
 interface OpenKakutouStageGlobal {
   load(defBytes: Uint8Array): RawLoadResult | null;
+  sectionSources(defBytes: Uint8Array): RawSectionSourcesResult | null;
   openSheet(sffBytes: Uint8Array): RawOpenSheetResult | null;
   sheetSpritePNG(
     handle: number,
@@ -233,7 +244,37 @@ export async function loadStage(
   }
 
   const stage = JSON.parse(raw.stage) as StageData;
-  return { ok: true, stage };
+  return { ok: true, stage, hasBGDef: raw.hasBGDef, versions: raw.versions };
+}
+
+/** Result of the typed `sectionSources` wrapper. */
+export type SectionSourcesResult =
+  | { ok: true; sections: SectionSource[] }
+  | { ok: false; error: string };
+
+/** The lines of each section and key of a `.def` the module read, so that the page reads none of its text again. */
+export async function sectionSources(
+  defBytes: Uint8Array,
+  options: WasmBridgeOptions = {},
+): Promise<SectionSourcesResult> {
+  await ensureGoRuntimeReady(options);
+
+  const raw = getOpenKakutouStage().sectionSources(defBytes);
+
+  if (raw === null) {
+    return { ok: false, error: noResultError("sectionSources") };
+  }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.sections === null) {
+    return {
+      ok: false,
+      error:
+        "OpenKakutouStage.sectionSources returned neither sections nor an error",
+    };
+  }
+  return { ok: true, sections: JSON.parse(raw.sections) as SectionSource[] };
 }
 
 // The stage is serialized once per loaded stage, not once per call.

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@openkakutou/web-ui-kit";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { StageLoaded } from "../input/stage-file-input-view.ts";
-import type { StageData } from "../wasm/types.ts";
+import type { SectionSource, StageData } from "../wasm/types.ts";
 import { renderWorkspaceShell } from "./workspace-shell.ts";
 
 /** Renders the shell and lets the tasks it leaves for later (its sections, then the hidden ones) run. */
@@ -68,11 +68,31 @@ function loaded(name: string, fileName = "stage.def"): StageLoaded {
     fileName,
     relativePath: `pack/${fileName}`,
     stage: stage(name),
+    versions: { mugen: [1, 1], ikemen: [0, 0, 0] },
     defBytes: new Uint8Array(),
+    sections: [],
     sffFileName: "stage0.sff",
     sffRelativePath: "pack/stage0.sff",
     sffBytes: new Uint8Array(),
     modelAssets: { status: "none" },
+  };
+}
+
+/** A section as the module gives it: `keys` are [key, line] pairs. */
+function section(
+  kind: SectionSource["kind"],
+  name: string,
+  firstLine: number,
+  lastLine: number,
+  keys: [string, number][],
+): SectionSource {
+  return {
+    kind,
+    name,
+    index: 0,
+    firstLine,
+    lastLine,
+    keys: keys.map(([key, line]) => ({ key, line })),
   };
 }
 
@@ -100,6 +120,10 @@ describe("renderWorkspaceShell, the source of a setting", () => {
       defBytes: new TextEncoder().encode(
         "[Info]\nname = Room\n\n[StageInfo]\nzoffset = 200\n",
       ),
+      sections: [
+        section("named", "info", 1, 2, [["name", 2]]),
+        section("named", "stageinfo", 4, 5, [["zoffset", 5]]),
+      ],
     };
     await renderShell(root, "1.2.3", withDef);
 
@@ -130,6 +154,13 @@ describe("renderWorkspaceShell, the controllers of the stage", () => {
       defBytes: new TextEncoder().encode(
         "[BGCtrlDef lost]\nctrlid = 9\n\n[BGCtrl hide]\ntype = visible\ntime = 60\n",
       ),
+      sections: [
+        section("ctrldef", "lost", 1, 2, [["ctrlid", 2]]),
+        section("ctrl", "hide", 4, 6, [
+          ["type", 5],
+          ["time", 6],
+        ]),
+      ],
     };
     withController.stage.bgCtrlDefs = [
       {
@@ -164,6 +195,7 @@ describe("renderWorkspaceShell, the ground's source", () => {
     const withModel: StageLoaded = {
       ...loaded("Room", "room.def"),
       defBytes: new TextEncoder().encode("[StageInfo]\nzoffset = 200\n"),
+      sections: [section("named", "stageinfo", 1, 2, [["zoffset", 2]])],
       modelAssets: {
         status: "success",
         modelBytes: new Uint8Array([1]),

@@ -15,6 +15,7 @@
     "errorNoCandidate": "Aucun fichier .def trouvé dans ce dossier — un fichier comme stage.def est attendu.",
     "errorReadFile": "Impossible de lire {{fileName}} : {{message}}",
     "errorParseFile": "Impossible d'analyser {{fileName}} : {{message}}",
+    "errorNotAStage": "{{fileName}} n'est pas un stage : il n'a pas de section [BGDef].",
     "errorSpriteNotReferenced": "{{fileName}} ne référence aucune feuille de sprites.",
     "errorSpriteNotFound": "{{fileName}} référence « {{referencedName}} », mais ce fichier est introuvable dans le dossier.",
     "errorSpriteAmbiguous": "{{fileName}} référence « {{referencedName}} », mais {{count}} fichiers du dossier partagent ce nom — impossible de déterminer lequel utiliser.",
@@ -36,7 +37,14 @@
     "top": "Haut",
     "bottom": "Bas",
     "dimension3D": "Ce stage est en 3D — les limites Haut et Bas s'appliquent.",
-    "dimension2D": "Ce stage est en 2D — les limites Haut et Bas ne sont pas utilisées."
+    "dimension2D": "Ce stage est en 2D — les limites Haut et Bas ne sont pas utilisées.",
+    "clearColorHeading": "Couleur derrière les calques",
+    "clearColor": "Couleur (bgclearcolor)",
+    "clearColorDebug": "{{color}} (magenta : debugbg est actif)",
+    "versionsHeading": "Versions",
+    "mugenVersion": "Version de MUGEN (mugenversion)",
+    "ikemenVersion": "Version d'Ikemen GO (ikemenversion)",
+    "versionNotWritten": "{{version}} (non écrite)"
   },
   "background": {
     "modeBadge3D": "Aperçu 3D",
@@ -177,7 +185,13 @@
     "covers": "couvre l'écran",
     "shortBoth": "il manque {{left}} px à son image à gauche, {{right}} px à droite",
     "shortLeft": "il manque {{left}} px à son image à gauche",
-    "shortRight": "il manque {{right}} px à son image à droite"
+    "shortRight": "il manque {{right}} px à son image à droite",
+    "positionLink": "Suit un autre calque (positionlink)",
+    "linkToNone": "oui, mais aucun calque ne le précède",
+    "maskWindow": "Fenêtre qui cache le reste (maskwindow)",
+    "maskWindowValue": "{{x1}}, {{y1}} à {{x2}}, {{y2}} (x depuis le milieu de la vue, le coin éloigné exclu)",
+    "deltaNotRead": "non lu",
+    "deltaOfLink": "non lu : il bouge avec {{name}}"
   },
   "marks": {
     "switch": "Sol, combattants et limites",
