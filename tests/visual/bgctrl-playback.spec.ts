@@ -73,6 +73,10 @@ test("a BGCtrl hides one layer at 1 s and moves another at 0.5 s, and Reset rest
     .locator("wuik-file-drop-zone input[type=file]")
     .setInputFiles(FIXTURE);
   await expect(page.locator(".background-preview__canvas")).toBeVisible();
+  // The sprites arrive one by one: the picture is whole when the status is gone.
+  await expect(page.locator(".background-preview__status")).toHaveCount(0, {
+    timeout: 90_000,
+  });
 
   // Game window: a fixed 320x240 canvas, so canvas x is stage x + 160.
   await page.evaluate(() => {
@@ -136,6 +140,10 @@ test("the timeline jumps to a tick of the controllers, forward and back, and lis
     .locator("wuik-file-drop-zone input[type=file]")
     .setInputFiles(FIXTURE);
   await expect(page.locator(".background-preview__canvas")).toBeVisible();
+  // The sprites arrive one by one: the picture is whole when the status is gone.
+  await expect(page.locator(".background-preview__status")).toHaveCount(0, {
+    timeout: 90_000,
+  });
   await page.evaluate(() => {
     document.querySelector("wuik-radio-group")?.dispatchEvent(
       new CustomEvent("wuik-change", {
@@ -151,8 +159,8 @@ test("the timeline jumps to a tick of the controllers, forward and back, and lis
   // The groups are listed, folded; a lane for each, a mark at the tick it acts.
   const groups = page.locator(".background-preview__timeline-groups");
   await expect(groups).not.toHaveAttribute("open", "");
-  await expect(groups.locator(".background-preview__lane")).toHaveCount(2);
   await groups.locator("summary").click();
+  await expect(groups.locator(".background-preview__lane")).toHaveCount(2);
   await expect(groups.locator(".background-preview__mark")).toHaveCount(2);
 
   // Tick 90, with no playing: the blinker is hidden (tick 60) and the mover moved (tick 30).

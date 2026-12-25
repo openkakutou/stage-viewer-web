@@ -47,6 +47,50 @@ const stops = (root: HTMLElement) =>
     ...buttonsOf(item).map(innerTabIndex),
   ]);
 
+describe("the source of a layer", () => {
+  afterEach(async () => {
+    document.body.innerHTML = "";
+    await (await initAppI18n()).changeLanguage("en");
+  });
+
+  it("has no action when the list is not given a way to show it", () => {
+    const { list } = build();
+
+    expect(buttonsOf(items(list.element)[0] as HTMLElement)).toHaveLength(2);
+  });
+
+  it("is one more action of each 2D layer, named for its layer, that asks for that layer", () => {
+    const onSeeSource = vi.fn();
+    const { list } = build({ onSeeSource });
+
+    const buttons = buttonsOf(items(list.element)[1] as HTMLElement);
+    const source = buttons[2] as HTMLElement;
+    source.click();
+
+    expect(source.textContent).toBe("See the source");
+    expect(source.getAttribute("aria-label")).toBe(
+      "See the source of 0 · normal · layer 0 · (100, 0)",
+    );
+    expect(onSeeSource).toHaveBeenCalledWith(1);
+  });
+
+  it("is not offered for the 3D model, which no .def line describes", () => {
+    const { list } = build({ hasModel: true, onSeeSource: vi.fn() });
+
+    expect(buttonsOf(items(list.element)[0] as HTMLElement)).toHaveLength(2);
+  });
+
+  it("is named in French after a change of language", async () => {
+    const { list } = build({ onSeeSource: vi.fn() });
+
+    await (await initAppI18n()).changeLanguage("fr");
+    list.retranslate();
+
+    const source = buttonsOf(items(list.element)[0] as HTMLElement)[2];
+    expect(source?.textContent).toBe("Voir la source");
+  });
+});
+
 describe("the Layers list", () => {
   afterEach(async () => {
     document.body.innerHTML = "";
@@ -166,5 +210,40 @@ describe("the Layers list", () => {
     expect(options.onSelect).toHaveBeenCalledWith(1);
     expect(options.onToggleHidden).toHaveBeenCalledWith(1);
     expect(options.onToggleAlone).toHaveBeenCalledWith(1);
+  });
+
+  it("tells the layers of one name apart by the id the controllers know them by", () => {
+    const { list } = build({
+      elements: [{ ...element(0, 0), id: 29 }, element(0, 0)],
+    });
+
+    expect(rowOf(items(list.element)[0] as HTMLElement).textContent).toBe(
+      "0 · normal · layer 0 · (0, 0) · id 29",
+    );
+    expect(rowOf(items(list.element)[1] as HTMLElement).textContent).toBe(
+      "0 · normal · layer 0 · (0, 0)",
+    );
+  });
+
+  it("shows how the selected layer moves under its row, and under the next one chosen instead", () => {
+    const { list } = build({
+      factsOf: (index) => {
+        const facts = document.createElement("div");
+        facts.className = "facts";
+        facts.textContent = `facts of ${index}`;
+        return facts;
+      },
+    });
+    const shown = () =>
+      items(list.element).map(
+        (item) => item.querySelector(".facts")?.textContent,
+      );
+    expect(shown()).toEqual([undefined, undefined, undefined]);
+
+    list.setSelected(1);
+    expect(shown()).toEqual([undefined, "facts of 1", undefined]);
+
+    list.setSelected(2);
+    expect(shown()).toEqual([undefined, undefined, "facts of 2"]);
   });
 });

@@ -37,6 +37,10 @@ test("2D real stage (Dengeki_Subway, xscale/yscale) composed background preview 
   // (background-preview.ts) — waiting for it directly, rather than a fixed
   // delay, is what makes this deterministic regardless of decode speed.
   await expect(stack.locator(".background-preview__canvas")).toBeVisible();
+  // The sprites arrive one by one: the picture is whole when the status is gone.
+  await expect(page.locator(".background-preview__status")).toHaveCount(0, {
+    timeout: 90_000,
+  });
 
   await waitForVisualReady(page);
   await expect(stack).toHaveScreenshot("dengeki-subway-background.png");
@@ -50,6 +54,7 @@ test("3D model-based real stage (cvs2london) preview matches its baseline", asyn
   const stack = page.locator(".background-preview__stack");
   await expect(stack).toBeVisible();
   await expect(stack.locator(".model-preview__canvas")).toBeVisible();
+  await expect(stack.locator(".model-preview__loading")).toHaveCount(0);
 
   await waitForVisualReady(page);
   await expect(stack).toHaveScreenshot("cvs2london-model.png");

@@ -1,4 +1,11 @@
-import { Object3D } from "three";
+import {
+  BoxGeometry,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  ShaderMaterial,
+  Texture,
+} from "three";
 import { describe, expect, it, vi } from "vitest";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
@@ -728,5 +735,51 @@ describe("renderModelPreview — camera, visibility and Step", () => {
 
       expect(heard).toEqual([ticks]);
     }
+  });
+});
+
+describe("renderModelPreview — the textures of a model", () => {
+  it("gives the graphics card one texture a task, each once, before the model is first drawn", async () => {
+    const renderer = fakeRenderer();
+    const order: string[] = [];
+    const [first, second] = [new Texture(), new Texture()];
+    const names = new Map([
+      [first, "first"],
+      [second, "second"],
+    ]);
+    renderer.initTexture = vi.fn((texture: Texture) => {
+      order.push(names.get(texture) ?? "?");
+      setTimeout(() => order.push("another task"), 0);
+    });
+    renderer.render = vi.fn(() => order.push("drawn"));
+    const scene = new Object3D();
+    const box = () => new BoxGeometry();
+    scene.add(
+      new Mesh(box(), new MeshBasicMaterial({ map: first })),
+      new Mesh(box(), [
+        new MeshBasicMaterial({ map: first }),
+        // How the stage's own shader (model-material.ts) holds its texture.
+        new ShaderMaterial({ uniforms: { map: { value: second } } }),
+      ]),
+    );
+
+    renderModelPreview(
+      document.createElement("div"),
+      stage(),
+      successAssets(),
+      {
+        createRenderer: vi.fn().mockReturnValue(renderer),
+        loadGLTF: vi.fn().mockResolvedValue({ scene }),
+      },
+    );
+    await vi.waitFor(() => expect(renderer.render).toHaveBeenCalled());
+
+    expect(order).toEqual([
+      "first",
+      "another task",
+      "second",
+      "another task",
+      "drawn",
+    ]);
   });
 });

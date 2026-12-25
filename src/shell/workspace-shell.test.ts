@@ -7,6 +7,16 @@ import type { StageLoaded } from "../input/stage-file-input-view.ts";
 import type { StageData } from "../wasm/types.ts";
 import { renderWorkspaceShell } from "./workspace-shell.ts";
 
+/** Renders the shell and lets the tasks it leaves for later (its sections, then the hidden ones) run. */
+async function renderShell(
+  ...given: Parameters<typeof renderWorkspaceShell>
+): Promise<void> {
+  renderWorkspaceShell(...given);
+  for (let task = 0; task < 2; task++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 function stage(name: string): StageData {
   return {
     name,
@@ -77,6 +87,36 @@ function tabButtons(root: HTMLElement): HTMLButtonElement[] {
   );
 }
 
+describe("renderWorkspaceShell, the source of a setting", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("opens the lines of [StageInfo] of the .def, the zoffset marked, from the Details section", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const withDef = {
+      ...loaded("Room", "room.def"),
+      defBytes: new TextEncoder().encode(
+        "[Info]\nname = Room\n\n[StageInfo]\nzoffset = 200\n",
+      ),
+    };
+    await renderShell(root, "1.2.3", withDef);
+
+    const buttons = root.querySelectorAll<HTMLElement>(
+      ".characteristics-panel__source",
+    );
+    (buttons[2] as HTMLElement).click();
+
+    const field = root.querySelector(".def-source wuik-code-field");
+    expect(field?.getAttribute("first-line")).toBe("4");
+    expect(field?.getAttribute("marked-line")).toBe("5");
+    expect(
+      root.querySelector(".def-source .def-source__caption")?.textContent,
+    ).toBe("room.def, lines 4 to 5");
+  });
+});
+
 describe("renderWorkspaceShell", () => {
   beforeEach(() => {
     vi.stubGlobal("matchMedia", undefined);
@@ -87,9 +127,9 @@ describe("renderWorkspaceShell", () => {
     document.body.innerHTML = "";
   });
 
-  it("names the app with its version and the loaded stage in a banner toolbar, with the full name as a title", () => {
+  it("names the app with its version and the loaded stage in a banner toolbar, with the full name as a title", async () => {
     const root = document.createElement("div");
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
 
     const toolbar = root.querySelector('wuik-toolbar[slot="toolbar"]');
     expect(toolbar?.getAttribute("role")).toBe("banner");
@@ -102,9 +142,9 @@ describe("renderWorkspaceShell", () => {
     expect(name?.getAttribute("title")).toBe("Pokemon Gym");
   });
 
-  it("falls back to the .def file name for a stage that names itself nothing", () => {
+  it("falls back to the .def file name for a stage that names itself nothing", async () => {
     const root = document.createElement("div");
-    renderWorkspaceShell(root, "1.2.3", loaded("", "mystage.def"));
+    await renderShell(root, "1.2.3", loaded("", "mystage.def"));
 
     expect(
       root.querySelector(".workspace-shell__stage-name")?.textContent,
@@ -114,7 +154,7 @@ describe("renderWorkspaceShell", () => {
   it("offers the four sections in order: Preview, Layers, Details, Files", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
 
     expect(panels(root).map((p) => p.getAttribute("label"))).toEqual([
       "Preview",
@@ -132,9 +172,9 @@ describe("renderWorkspaceShell", () => {
     });
   });
 
-  it("opens every section with a section header, and shows the stage's details and files in theirs", () => {
+  it("opens every section with a section header, and shows the stage's details and files in theirs", async () => {
     const root = document.createElement("div");
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
 
     for (const panel of panels(root)) {
       expect(panel.querySelector("wuik-section-header")).not.toBeNull();
@@ -164,12 +204,9 @@ describe("renderWorkspaceShell", () => {
         tileSpacingY: 0,
       },
     ];
-    renderWorkspaceShell(root, "1.2.3", stageWithLayer, {
+    await renderShell(root, "1.2.3", stageWithLayer, {
       previewOptions: {
-        loadSpriteSheet: vi
-          .fn()
-          .mockResolvedValue({ ok: true, spriteGroups: [] }),
-        resolveSpritePixels: vi.fn().mockResolvedValue([]),
+        spriteSource: () => ({ decode: () => {}, cancel: () => {} }),
         drawComposition: vi.fn(),
       },
     });
@@ -184,10 +221,10 @@ describe("renderWorkspaceShell", () => {
     expect(preview.querySelector(".background-preview__row")).toBeNull();
   });
 
-  it("moves focus to a section's heading when its tab is activated, and leaves it on the list for arrow keys", () => {
+  it("moves focus to a section's heading when its tab is activated, and leaves it on the list for arrow keys", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
     const [, layers] = panels(root);
     const header = layers.querySelector(
       "wuik-section-header",
@@ -210,7 +247,7 @@ describe("renderWorkspaceShell", () => {
     expect(header.focusHeading).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the section list vertical on a wide viewport and horizontal on a narrow one, following the viewport", () => {
+  it("keeps the section list vertical on a wide viewport and horizontal on a narrow one, following the viewport", async () => {
     let matches = false;
     let listener: (event: { matches: boolean }) => void = () => {};
     vi.stubGlobal(
@@ -226,7 +263,7 @@ describe("renderWorkspaceShell", () => {
       })),
     );
     const root = document.createElement("div");
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
     const tabs = root.querySelector("wuik-tabs") as HTMLElement;
     expect(tabs.getAttribute("orientation")).toBe("vertical");
     expect(window.matchMedia).toHaveBeenCalledWith("(max-width: 640px)");
@@ -258,18 +295,18 @@ describe("renderWorkspaceShell", () => {
     const openButton = (root: HTMLElement) =>
       root.querySelector('[data-action="open-stage"]') as HTMLElement;
 
-    it("keeps the long text of 'Open another stage…' on a wide screen, with no separate name", () => {
+    it("keeps the long text of 'Open another stage…' on a wide screen, with no separate name", async () => {
       stubViewport(false);
       const root = document.createElement("div");
-      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
       expect(openButton(root).textContent).toBe("Open another stage…");
       expect(openButton(root).hasAttribute("aria-label")).toBe(false);
     });
 
-    it("shows a short 'Open…' on a narrow one (the actions then fit one row), the full text staying its accessible name", () => {
+    it("shows a short 'Open…' on a narrow one (the actions then fit one row), the full text staying its accessible name", async () => {
       stubViewport(true);
       const root = document.createElement("div");
-      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
       expect(openButton(root).textContent).toBe("Open…");
       expect(openButton(root).getAttribute("aria-label")).toBe(
         "Open another stage…",
@@ -279,10 +316,10 @@ describe("renderWorkspaceShell", () => {
     const shortcutsButton = (root: HTMLElement) =>
       root.querySelector('[data-action="shortcuts"]') as HTMLElement;
 
-    it("shows the shortcuts button as an icon on a narrow screen, named in full, and as text on a wide one", () => {
+    it("shows the shortcuts button as an icon on a narrow screen, named in full, and as text on a wide one", async () => {
       stubViewport(true);
       const root = document.createElement("div");
-      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
       expect(shortcutsButton(root).hasAttribute("icon")).toBe(true);
       expect(shortcutsButton(root).textContent).toBe("⌨");
       expect(shortcutsButton(root).getAttribute("aria-label")).toBe(
@@ -294,10 +331,10 @@ describe("renderWorkspaceShell", () => {
       expect(shortcutsButton(root).hasAttribute("aria-label")).toBe(false);
     });
 
-    it("follows the screen as it is turned or resized, both ways", () => {
+    it("follows the screen as it is turned or resized, both ways", async () => {
       stubViewport(false);
       const root = document.createElement("div");
-      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
       listener({ matches: true });
       expect(openButton(root).textContent).toBe("Open…");
       listener({ matches: false });
@@ -310,7 +347,7 @@ describe("renderWorkspaceShell", () => {
       const instance = await initAppI18n();
       await instance.changeLanguage("fr");
       const root = document.createElement("div");
-      renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+      await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
       expect(openButton(root).textContent).toBe("Ouvrir…");
       expect(openButton(root).getAttribute("aria-label")).toBe(
         "Ouvrir un autre stage…",
@@ -323,7 +360,7 @@ describe("renderWorkspaceShell", () => {
   it("opens a dialog with the folder input from 'Open another stage…', and a successful load replaces the stage and closes it", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
     const button = root.querySelector(
       '[data-action="open-stage"]',
     ) as HTMLElement;
@@ -342,7 +379,7 @@ describe("renderWorkspaceShell", () => {
     await instance.changeLanguage("en");
     const root = document.createElement("div");
     document.body.appendChild(root);
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
     await vi.waitFor(() => {
       expect(tabButtons(root)).toHaveLength(4);
     });
@@ -361,9 +398,9 @@ describe("renderWorkspaceShell", () => {
     await instance.changeLanguage("en");
   });
 
-  it("has the kit's theme switch beside the language, compact, remembered under this app's own key", () => {
+  it("has the kit's theme switch beside the language, compact, remembered under this app's own key", async () => {
     const root = document.createElement("div");
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
 
     const actions = root.querySelector(
       ".workspace-shell__actions",
@@ -381,9 +418,9 @@ describe("renderWorkspaceShell", () => {
     );
   });
 
-  it("opens each section on its heading alone, its sentence in a help hint beside it", () => {
+  it("opens each section on its heading alone, its sentence in a help hint beside it", async () => {
     const root = document.createElement("div");
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
 
     const header = root.querySelector("wuik-section-header") as HTMLElement;
     const hint = header.querySelector('wuik-help-hint[slot="help"]');
@@ -396,10 +433,10 @@ describe("renderWorkspaceShell", () => {
     ).toHaveLength(4);
   });
 
-  it("has a Shortcuts button that opens the kit's panel listing the six actions with their keys", () => {
+  it("has a Shortcuts button that opens the kit's panel listing the six actions with their keys", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
 
     const button = root.querySelector(
       '[data-action="shortcuts"]',
@@ -432,7 +469,7 @@ describe("renderWorkspaceShell", () => {
     await instance.changeLanguage("fr");
     const root = document.createElement("div");
     document.body.appendChild(root);
-    renderWorkspaceShell(root, "1.2.3", loaded("Pokemon Gym"));
+    await renderShell(root, "1.2.3", loaded("Pokemon Gym"));
     const panel = root.querySelector("wuik-shortcuts-panel") as HTMLElement & {
       manager?: { list(): Array<{ label: string }> };
     };
@@ -486,11 +523,11 @@ describe("renderWorkspaceShell", () => {
       return event;
     };
 
-    it("act on the preview from anywhere on the page, and keep the page's own keys", () => {
+    it("act on the preview from anywhere on the page, and keep the page's own keys", async () => {
       const model = control();
       const root = document.createElement("div");
       document.body.appendChild(root);
-      renderWorkspaceShell(root, "1.2.3", modelStage(), {
+      await renderShell(root, "1.2.3", modelStage(), {
         previewOptions: { renderModelPreview: vi.fn().mockReturnValue(model) },
       });
 
@@ -510,25 +547,25 @@ describe("renderWorkspaceShell", () => {
       expect(space.defaultPrevented).toBe(false);
     });
 
-    it("are not doubled when the workspace is drawn again for another stage", () => {
+    it("are not doubled when the workspace is drawn again for another stage", async () => {
       const model = control();
       const root = document.createElement("div");
       document.body.appendChild(root);
       const options = {
         previewOptions: { renderModelPreview: vi.fn().mockReturnValue(model) },
       };
-      renderWorkspaceShell(root, "1.2.3", modelStage(), options);
-      renderWorkspaceShell(root, "1.2.3", modelStage(), options);
+      await renderShell(root, "1.2.3", modelStage(), options);
+      await renderShell(root, "1.2.3", modelStage(), options);
 
       press(".");
 
       expect(model.step).toHaveBeenCalledTimes(1);
     });
 
-    it("show their key on the buttons they stand for", () => {
+    it("show their key on the buttons they stand for", async () => {
       const root = document.createElement("div");
       document.body.appendChild(root);
-      renderWorkspaceShell(root, "1.2.3", modelStage(), {
+      await renderShell(root, "1.2.3", modelStage(), {
         previewOptions: {
           renderModelPreview: vi.fn().mockReturnValue(control()),
         },
@@ -568,10 +605,10 @@ describe("renderWorkspaceShell", () => {
       onTick: vi.fn(),
       loopTicks: vi.fn().mockReturnValue(null),
     });
-    function mountShell() {
+    async function mountShell() {
       const root = document.createElement("div");
       document.body.appendChild(root);
-      renderWorkspaceShell(root, "1.2.3", modelOnlyStage(), {
+      await renderShell(root, "1.2.3", modelOnlyStage(), {
         previewOptions: {
           renderModelPreview: vi.fn().mockReturnValue(fakeModel()),
         },
@@ -587,8 +624,8 @@ describe("renderWorkspaceShell", () => {
     const areaIn = (root: HTMLElement, selector: string) =>
       root.querySelector(`${selector} .background-preview__area`);
 
-    it("keeps the stage in the Preview until the Layers section is shown, and the list in its own column", () => {
-      const root = mountShell();
+    it("keeps the stage in the Preview until the Layers section is shown, and the list in its own column", async () => {
+      const root = await mountShell();
       expect(
         areaIn(root, ".workspace-shell__section-content--preview"),
       ).not.toBeNull();
@@ -598,8 +635,8 @@ describe("renderWorkspaceShell", () => {
       ).not.toBeNull();
     });
 
-    it("moves the stage next to the list when Layers is chosen, so choosing a layer outlines it in sight, and back when Preview is", () => {
-      const root = mountShell();
+    it("moves the stage next to the list when Layers is chosen, so choosing a layer outlines it in sight, and back when Preview is", async () => {
+      const root = await mountShell();
       const area = areaIn(root, ".workspace-shell__section-content--preview");
 
       tab(root, 1).click();
@@ -615,8 +652,8 @@ describe("renderWorkspaceShell", () => {
       expect(areaIn(root, ".layers-layout__stage")).toBeNull();
     });
 
-    it("puts it back where it was in the Preview, before the timeline and the controls", () => {
-      const root = mountShell();
+    it("puts it back where it was in the Preview, before the timeline and the controls", async () => {
+      const root = await mountShell();
       const panel = root.querySelector(".background-preview") as HTMLElement;
       const before = [...panel.children].map((child) => child.className);
       tab(root, 1).click();
@@ -626,8 +663,8 @@ describe("renderWorkspaceShell", () => {
       );
     });
 
-    it("keeps the stage beside the list while the other sections are chosen and Layers is chosen again", () => {
-      const root = mountShell();
+    it("keeps the stage beside the list while the other sections are chosen and Layers is chosen again", async () => {
+      const root = await mountShell();
       tab(root, 1).click();
       tab(root, 2).click();
       expect(

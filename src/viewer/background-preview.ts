@@ -1,15 +1,20 @@
 import type { ShortcutManager } from "@openkakutou/web-ui-kit";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
+import type { WasmBridgeOptions } from "../wasm/bridge.ts";
+import type {
+  SheetListResult,
+  SpriteImageResult,
+  SpriteSource,
+} from "../wasm/sprite-source.ts";
 import {
-  type WasmBridgeOptions,
   closeStage as defaultCloseStage,
   drawStage as defaultDrawStage,
-  loadSpriteSheet as defaultLoadSpriteSheet,
   openStage as defaultOpenStage,
-  resolveSpritePixels as defaultResolveSpritePixels,
   setStageSprites as defaultSetStageSprites,
-} from "../wasm/bridge.ts";
+  freeSpriteImage,
+  stageSpriteSource,
+} from "../wasm/stage-module.ts";
 import type {
   BGElement,
   DrawnLayer,
@@ -18,13 +23,14 @@ import type {
 } from "../wasm/types.ts";
 import { GAME_VIEW, canvasFactor } from "./background-camera.ts";
 import {
+  type DecodedSprite,
   type DrawCommand,
   INITIAL_PLAYBACK_STATE,
   type PlaybackState,
-  type ResolvedSpritePixels,
   advancePlayback,
   buildDrawPlan,
   collectSpriteRequests,
+  firstPictureFirst,
   resolveLocalCoordSize,
   spriteRequestKey,
   stepPlayback,
@@ -43,12 +49,10 @@ import {
 //
 // A stage with zero elements replaces the whole list+canvas layout with an
 // explicit empty state (never a blank canvas indistinguishable from
-// loading/broken — per plan consultation). Sprite metadata (for axis/size,
-// and to classify a reference valid/invalid) and pixel data are both
-// fetched once, in parallel, via the `sff` WASM bridge; a batched
-// `resolveSpritePixels` call decodes every distinct sprite reference in one
-// round trip rather than one call per element (the same batching
-// convention `lifebar-editor`'s own sprite decoding already established).
+// loading/broken — per plan consultation). The list and the controls are there
+// at once; the sheet's list (axis and size, and which references are valid),
+// then the sprites come from `wasm/sprite-source.ts`, those of the first
+// picture first, each drawn as it comes (decision 013).
 //
 // Selecting a row re-draws the composition with that element's bounds
 // outlined on top — additive, not a dim-the-rest treatment (per plan
@@ -56,7 +60,9 @@ import {
 // visual vocabulary, so a subtractive highlight would read as another
 // layer failing rather than a selection).
 import { defaultDrawComposition } from "./canvas-draw.ts";
-import { type LayerList, buildLayerList } from "./layer-list.ts";
+import { createDrawPacer } from "./draw-pacer.ts";
+import { buildLayerFacts } from "./layer-facts.ts";
+import { buildLayerList } from "./layer-list.ts";
 import {
   INITIAL_VISIBILITY,
   type LayerVisibility,
@@ -65,6 +71,8 @@ import {
   toggleHidden,
   toggleShowAlone,
 } from "./layer-visibility.ts";
+import { buildMatchMarksView } from "./match-marks-view.ts";
+import { matchMarks, overviewFightersCamera } from "./match-marks.ts";
 import { START_DISTANCE, maxFightersDistance } from "./match-zoom.ts";
 import {
   type ModelPreviewControl,
@@ -74,12 +82,15 @@ import {
 import {
   DISTANCE_STEPS,
   buildDistanceControl,
+  buildMarksSwitch,
   buildSpeedSelect,
   buildTransportControls,
   buildViewModeSelect,
 } from "./preview-controls.ts";
+import { buildStageLoading } from "./stage-loading.ts";
 import { type Timeline, buildTimeline } from "./timeline-view.ts";
 import { stageLoopTicks } from "./timeline.ts";
+import { buildUnreadableNotice } from "./unreadable-notice.ts";
 
 /** What the keyboard shortcuts do to a mounted preview: what its buttons and sliders do. */
 export interface PreviewActions {
@@ -97,11 +108,9 @@ export interface PreviewActions {
 export interface BackgroundPreviewOptions {
   /** Where the keys of Play, Step and Reset come from, to show them on the buttons; none shows none. */
   shortcutManager?: ShortcutManager;
-  /** Decodes sprite sheet metadata via the WASM bridge. Defaults to the real bridge; injectable for testing. */
-  loadSpriteSheet?: typeof defaultLoadSpriteSheet;
-  /** Decodes sprite pixels via the WASM bridge. Defaults to the real bridge; injectable for testing. */
-  resolveSpritePixels?: typeof defaultResolveSpritePixels;
-  /** Forwarded to the sprite sheet and sprite pixel WASM bridge calls; injectable for testing. */
+  /** Where the sheet's list and its sprites come from. Defaults to the module's worker; injectable for testing. */
+  spriteSource?: SpriteSource;
+  /** Forwarded to the default sprite source's module; injectable for testing. */
   bridgeOptions?: WasmBridgeOptions;
   /** Forwarded to the calls that open the stage, give it its sprite table, draw it and free it; injectable for testing. */
   stageBridgeOptions?: WasmBridgeOptions;
@@ -125,6 +134,10 @@ export interface BackgroundPreviewOptions {
   modelAssets?: ModelAssetsResolution;
   /** Where the layer list (and its decoding status) is built. Defaults to beside the stage, inside the preview. */
   layersRoot?: HTMLElement;
+  /** Opens the `.def` lines of a 2D layer; without it the layer list has no such action. */
+  onSeeSource?: (index: number) => void;
+  /** Opens the `.def` lines of a background controller, by its place in the file. */
+  onSeeController?: (order: number) => void;
   /** Renders the 3D model layer. Defaults to the real renderer; injectable for testing. */
   renderModelPreview?: typeof defaultRenderModelPreview;
   /** Forwarded to the 3D model layer's own loaders/renderer construction; injectable for testing. */
@@ -396,6 +409,40 @@ export function renderBackgroundPreview(
     return syncStageControls;
   }
 
+  /** The switch of the match's marks, appended to `controls`. Returns what puts the marks where the camera now is. */
+  function appendMarksControl(
+    controls: HTMLElement,
+    stack: HTMLElement,
+  ): () => void {
+    const marks = buildMatchMarksView();
+    let areShown = false;
+    function show(): void {
+      if (!areShown) return;
+      let seenFrom = camera.camera();
+      if (camera.viewMode() === "overview") {
+        seenFrom = overviewFightersCamera(loadedStage);
+      }
+      marks.show(
+        matchMarks(
+          loadedStage,
+          seenFrom,
+          camera.fightersDistance(),
+          camera.matchZoom(),
+        ),
+      );
+    }
+    controls.appendChild(
+      buildMarksSwitch((shown) => {
+        areShown = shown;
+        if (shown) stack.appendChild(marks.element);
+        else marks.element.remove();
+        show();
+      }, localeRefreshers),
+    );
+    localeRefreshers.push(show);
+    return show;
+  }
+
   const elements = loadedStage.elements ?? [];
   if (elements.length === 0) {
     if (!hasModelLayer) {
@@ -425,9 +472,11 @@ export function renderBackgroundPreview(
     setStackShape(stack, GAME_VIEW.width, GAME_VIEW.height);
     mountModelLayer(stack);
     appendModeBadge(stack);
+    let showMarks: () => void = () => {};
     onCameraChange = () => {
       showMovable(stack);
       showStateOnModel();
+      showMarks();
     };
     showStateOnModel();
     showMovable(stack);
@@ -482,6 +531,7 @@ export function renderBackgroundPreview(
       options.shortcutManager,
     );
     const syncCameraControls = appendCameraControls(modelTransport.element);
+    showMarks = appendMarksControl(modelTransport.element, stack);
 
     const modelPanel = document.createElement("div");
     modelPanel.className = "background-preview";
@@ -522,9 +572,6 @@ export function renderBackgroundPreview(
     };
   }
 
-  const loadSpriteSheetFn = options.loadSpriteSheet ?? defaultLoadSpriteSheet;
-  const resolveSpritePixelsFn =
-    options.resolveSpritePixels ?? defaultResolveSpritePixels;
   const drawComposition = options.drawComposition ?? defaultDrawComposition;
 
   const panel = document.createElement("div");
@@ -532,29 +579,6 @@ export function renderBackgroundPreview(
 
   const list = document.createElement("div");
   list.className = "background-preview__list";
-  const status = document.createElement("p");
-  status.className = "background-preview__status";
-  status.setAttribute("role", "status");
-  // A persistent spinner (decorative — no `label`, this container's own
-  // `role="status"` is the sole accessible name) plus a text span, rather
-  // than overwriting the whole container via `.textContent` — the entire
-  // element is removed at once by `finish()` once decoding is done, so no
-  // hide/show toggle is needed here (unlike stage-file-input-view.ts's
-  // longer-lived status container).
-  const statusSpinner = document.createElement("wuik-spinner");
-  statusSpinner.setAttribute("size", "sm");
-  const statusText = document.createElement("span");
-  statusText.textContent = t("background.decodingSprites", "Decoding sprites…");
-  status.append(statusSpinner, statusText);
-  list.appendChild(status);
-  localeRefreshers.push(() => {
-    if (status.isConnected) {
-      statusText.textContent = t(
-        "background.decodingSprites",
-        "Decoding sprites…",
-      );
-    }
-  });
 
   const stack = document.createElement("div");
   stack.className = "background-preview__stack";
@@ -573,13 +597,20 @@ export function renderBackgroundPreview(
     mountModelLayer(stack); // prepended — ends up behind the canvas
     appendModeBadge(stack);
   }
+  const loading = buildStageLoading();
+  // A model has its own waiting line in the middle of the stage.
+  if (hasModelLayer) loading.makeRoom();
+  stack.appendChild(loading.element);
+  localeRefreshers.push(() => loading.retranslate());
+  const unreadable = buildUnreadableNotice();
+  localeRefreshers.push(() => unreadable.retranslate());
 
   if (options.layersRoot) {
     options.layersRoot.appendChild(list);
-    panel.append(areaAround(stack));
   } else {
-    panel.append(list, areaAround(stack));
+    panel.append(list);
   }
+  panel.append(areaAround(stack), unreadable.element);
   root.appendChild(panel);
 
   const requestAnimationFrameFn =
@@ -607,14 +638,18 @@ export function renderBackgroundPreview(
   let selectedElementIndex: number | null = null;
   let plan: DrawCommand[] = [];
   let spriteMetaByKey = new Map<string, Sprite>();
-  let pixelsByKey = new Map<string, ResolvedSpritePixels>();
+  const decodedByKey = new Map<string, DecodedSprite>();
+  // Why each sprite that could not be read was not, by key.
+  const unreadableByKey = new Map<string, string>();
+  // The sprites not decoded yet: their layers are left out of the picture, not
+  // drawn as the box of a sprite that is missing.
+  const pendingKeys = new Set<string>();
   // What the module said to draw at the tick last resolved: the layers back to
   // front, and the same by element index (for the list's status labels). `null`
   // until it has answered once (nothing is then drawn), and kept as it was when
   // a later answer fails.
   let layers: readonly DrawnLayer[] | null = null;
   let layerByIndex = new Map<number, DrawnLayer>();
-  let layerList: LayerList | null = null;
   let playbackState: PlaybackState = INITIAL_PLAYBACK_STATE;
   let isPlaying = false;
   let lastFrameTimestamp: number | null = null;
@@ -625,8 +660,6 @@ export function renderBackgroundPreview(
   // `null` until the first draw, so that first draw always counts as a change.
   let lastCanvasWidth: number | null = null;
   let lastCanvasHeight: number | null = null;
-
-  const sffBytesNonNull = sffBytes ?? new Uint8Array();
 
   // The view the layers are placed on and the canvas pixels per view pixel: a
   // stage is looked at through the game's 320 by 240 view, as large as its
@@ -642,9 +675,12 @@ export function renderBackgroundPreview(
   let stageHandle: number | null = null;
   let openingStage: Promise<number | null> | null = null;
   let closed = false;
+  // Whether the sheet's list has come, or cannot: the module draws nothing
+  // before, as it could not tell a sprite to wait for from a missing one.
+  let sheetSettled = false;
 
   async function openedStageHandle(): Promise<number | null> {
-    if (closed) return null;
+    if (closed || !sheetSettled) return null;
     if (stageHandle !== null) return stageHandle;
     if (openingStage === null) {
       openingStage = openStageInModule();
@@ -725,19 +761,32 @@ export function renderBackgroundPreview(
 
   function statusLabelFor(index: number): string {
     const element = elements[index] as BGElement;
+    if (!sheetSettled) return "";
+    const drawn = layerByIndex.get(index);
+    const shown = drawn ?? element.sprite;
+    if (
+      (drawn !== undefined || element.type !== "anim") &&
+      unreadableByKey.has(spriteRequestKey(shown.group, shown.image))
+    ) {
+      return t("background.statusUnreadable", "its picture cannot be read");
+    }
     return elementStatusLabel(
       element,
       spriteMetaByKey,
-      layerByIndex.get(index),
+      drawn,
       loadedStage.animations?.[String(element.actionNumber)] !== undefined,
     );
   }
 
   function rebuildPlanAndDraw(): void {
+    if (closed) return;
     const visibleLayers = (layers ?? []).filter((layer) =>
       isLayerVisible(visibility, layer.index),
     );
-    plan = buildDrawPlan(visibleLayers, pixelsByKey, factor);
+    const arrivedLayers = visibleLayers.filter(
+      (layer) => !pendingKeys.has(spriteRequestKey(layer.group, layer.image)),
+    );
+    plan = buildDrawPlan(arrivedLayers, decodedByKey, factor);
     const width = view.width * factor;
     const height = view.height * factor;
 
@@ -752,6 +801,12 @@ export function renderBackgroundPreview(
     }
 
     drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+    if (plan.length > 0 || decodingDone) canvas.hidden = false;
+    // Some of a picture may look like nothing (a cloud on a white page): the
+    // stage says it is loading in its middle until the picture is whole.
+    if (sheetSettled && arrivedLayers.length === visibleLayers.length) {
+      loading.makeRoom();
+    }
   }
 
   async function tick(timestamp: number): Promise<void> {
@@ -770,14 +825,11 @@ export function renderBackgroundPreview(
     }
   }
 
-  // The timeline under the stage, built with the layer list once the sprites
-  // are decoded.
-  let showTimeline: (tick: number) => void = () => {};
-
   async function redrawAtCurrentTick(): Promise<void> {
     await resolveLayersForCurrentTick();
     rebuildPlanAndDraw();
-    layerList?.refreshStatuses(animatedElementIndices);
+    layerList.refreshStatuses(animatedElementIndices);
+    showMarks();
     showTimeline(Math.floor(playbackState.elapsedTicksExact));
   }
 
@@ -804,7 +856,6 @@ export function renderBackgroundPreview(
     queueRedraw();
   }
 
-  let syncCameraControls: () => void = () => {};
   function togglePlay(): void {
     isPlaying = !isPlaying;
     modelControl?.setPlaying(isPlaying);
@@ -869,111 +920,155 @@ export function renderBackgroundPreview(
     unsubscribeLocale();
     transport.dispose();
     closed = true;
+    decoding.cancel();
+    arrivals.cancel();
+    layerList.destroy();
+    for (const decoded of decodedByKey.values()) {
+      freeSpriteImage({ ok: true, ...decoded });
+    }
+    decodedByKey.clear();
     if (stageHandle !== null) {
       void closeHandle(stageHandle);
       stageHandle = null;
     }
   });
 
-  async function finish(
-    sheetResult: Awaited<ReturnType<typeof defaultLoadSpriteSheet>> | null,
-    pixelResults: Awaited<ReturnType<typeof defaultResolveSpritePixels>>,
-  ): Promise<void> {
-    spriteMetaByKey = new Map<string, Sprite>();
-    if (sheetResult?.ok) {
-      for (const group of sheetResult.spriteGroups) {
-        for (const sprite of group.sprites) {
-          spriteMetaByKey.set(
-            spriteRequestKey(sprite.group, sprite.image),
-            sprite,
-          );
-        }
-      }
+  const layerList = buildLayerList({
+    elements,
+    hasModel: hasModelLayer,
+    statusLabelOf: statusLabelFor,
+    factsOf: (index) => {
+      const layer = elements[index];
+      if (layer === undefined) return null;
+      return buildLayerFacts({
+        layer,
+        groups: loadedStage.bgCtrlDefs,
+        onSeeController: options.onSeeController,
+      });
+    },
+    onSelect: (index) => {
+      // The model has no outline: selecting its row only marks the row.
+      selectedElementIndex = index === MODEL_LAYER ? null : index;
+      layerList.setSelected(index);
+      drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+    },
+    onToggleHidden: (index) => {
+      visibility = toggleHidden(visibility, index);
+      showVisibility();
+    },
+    onSeeSource: options.onSeeSource,
+    onToggleAlone: (index) => {
+      visibility = toggleShowAlone(visibility, index);
+      showVisibility();
+    },
+  });
+  function showVisibility(): void {
+    layerList.showVisibility(visibility);
+    modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
+    rebuildPlanAndDraw();
+  }
+  localeRefreshers.push(() => layerList.retranslate());
+  list.appendChild(layerList.element);
+
+  const controls = transport.element;
+  const syncCameraControls = appendCameraControls(controls);
+  const showMarks = appendMarksControl(controls, stack);
+
+  const builtTimeline = buildStageTimeline(seekTo);
+  const showTimeline = builtTimeline.show;
+  // A 3D stage's model tells when it has loaded, and with it its loop.
+  modelControl?.onTick(() =>
+    showTimeline(Math.floor(playbackState.elapsedTicksExact)),
+  );
+  panel.append(builtTimeline.timeline.element, controls);
+
+  // The sheet's list first, then the sprites it is asked for: those of the
+  // first picture, then the others, each drawn when it comes.
+  let decodingDone = false;
+  let arrivedCount = 0;
+
+  function receiveSheet(result: SheetListResult): void {
+    if (result.ok) {
+      spriteMetaByKey = new Map(
+        result.sprites.map((sprite) => [
+          spriteRequestKey(sprite.group, sprite.image),
+          sprite,
+        ]),
+      );
+    } else {
+      unreadable.showSheet(result.error);
     }
-
-    pixelsByKey = new Map<string, ResolvedSpritePixels>();
-    spriteRequests.forEach(([group, image], index) => {
-      const result = pixelResults[index];
-      if (result?.ok) {
-        pixelsByKey.set(spriteRequestKey(group, image), {
-          pixels: result.pixels,
-          width: result.width,
-          height: result.height,
-        });
-      }
-    });
-
-    // Resolves tick 0 so an animated element shows its first frame
-    // immediately, before Play is ever clicked — matches how a static
-    // element's sprite is already visible on first render.
-    await resolveLayersForCurrentTick();
-
-    status.remove();
-    layerList = buildLayerList({
-      elements,
-      hasModel: hasModelLayer,
-      statusLabelOf: statusLabelFor,
-      onSelect: (index) => {
-        // The model has no outline: selecting its row only marks the row.
-        selectedElementIndex = index === MODEL_LAYER ? null : index;
-        layerList?.setSelected(index);
-        drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
-      },
-      onToggleHidden: (index) => {
-        visibility = toggleHidden(visibility, index);
-        layerList?.showVisibility(visibility);
-        modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
-        rebuildPlanAndDraw();
-      },
-      onToggleAlone: (index) => {
-        visibility = toggleShowAlone(visibility, index);
-        layerList?.showVisibility(visibility);
-        modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
-        rebuildPlanAndDraw();
-      },
-    });
-    localeRefreshers.push(() => layerList?.retranslate());
-    list.appendChild(layerList.element);
-
-    const controls = transport.element;
-    syncCameraControls = appendCameraControls(controls);
-
-    const built = buildStageTimeline(seekTo);
-    showTimeline = built.show;
-    // A 3D stage's model tells when it has loaded, and with it its loop.
-    modelControl?.onTick(() =>
-      showTimeline(Math.floor(playbackState.elapsedTicksExact)),
+    const wanted = spriteRequests.filter(([group, image]) =>
+      spriteMetaByKey.has(spriteRequestKey(group, image)),
     );
-    panel.append(built.timeline.element, controls);
+    for (const [group, image] of wanted) {
+      pendingKeys.add(spriteRequestKey(group, image));
+    }
+    sheetSettled = true;
+    void askForSprites(wanted);
+  }
 
-    canvas.hidden = false;
-    // Canvas sizing (backlog item 013's overview-mode bounding box, or the
-    // fixed window for a 3D stage or backlog item 014's "game window" mode)
-    // happens inside rebuildPlanAndDraw, exactly the same way a playback tick
-    // triggers it.
+  async function askForSprites(wanted: [number, number][]): Promise<void> {
+    // The module's answer for the tick shown (tick 0, unless it was moved
+    // meanwhile) says which sprites the first picture needs.
+    await resolveLayersForCurrentTick();
+    if (closed) return;
+    layerList.refreshStatuses(elements.keys());
+    if (wanted.length === 0) {
+      receiveDone();
+      return;
+    }
+    loading.showProgress(0, wanted.length);
+    // What needs no sprite (the box of a missing one) is drawn at once.
+    rebuildPlanAndDraw();
+    decoding.decode(firstPictureFirst(wanted, layers ?? [], view));
+  }
+
+  function receiveSprite(
+    group: number,
+    image: number,
+    result: SpriteImageResult,
+  ): void {
+    const key = spriteRequestKey(group, image);
+    if (closed) {
+      freeSpriteImage(result);
+      return;
+    }
+    pendingKeys.delete(key);
+    arrivedCount += 1;
+    if (result.ok) {
+      decodedByKey.set(key, result);
+    } else {
+      unreadableByKey.set(key, result.error);
+      unreadable.showPicture(group, image, result.error);
+      layerList.refreshStatuses(elements.keys());
+    }
+    loading.showProgress(arrivedCount, arrivedCount + pendingKeys.size);
+    const isShown = (layers ?? []).some(
+      (layer) => spriteRequestKey(layer.group, layer.image) === key,
+    );
+    if (isShown) arrivals.request();
+  }
+
+  // The layers are the module's last answer: a sprite that arrives changes
+  // only what is drawn of them, so no new call to the module is needed.
+  const arrivals = createDrawPacer(rebuildPlanAndDraw);
+
+  function receiveDone(): void {
+    if (closed) return;
+    decodingDone = true;
+    loading.element.remove();
+    arrivals.cancel();
     rebuildPlanAndDraw();
   }
 
-  Promise.all([
-    loadSpriteSheetFn(sffBytesNonNull, options.bridgeOptions),
-    resolveSpritePixelsFn(
-      sffBytesNonNull,
-      spriteRequests,
-      null,
-      options.bridgeOptions,
-    ),
-  ])
-    .then(([sheetResult, pixelResults]) => finish(sheetResult, pixelResults))
-    .catch(() => {
-      // The WASM module itself couldn't start (missing/not-yet-downloaded
-      // assets, a network error) — a different failure mode from a
-      // module-reported parse error, which `loadSpriteSheet`/
-      // `resolveSpritePixels` already represent as a typed `{ok:false}`
-      // result rather than a rejection. Degrade the same way a fully
-      // unresolved sheet would (every reference becomes a placeholder)
-      // instead of leaving the screen stuck on "Decoding sprites…" forever.
-      finish(null, []);
-    });
+  const spriteSource =
+    options.spriteSource ?? stageSpriteSource(options.bridgeOptions);
+  const decoding = spriteSource(sffBytes ?? new Uint8Array(), {
+    onSheet: receiveSheet,
+    onSprite: receiveSprite,
+    onDone: receiveDone,
+  });
 
   return {
     togglePlay,

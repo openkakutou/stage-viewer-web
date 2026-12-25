@@ -115,6 +115,13 @@ describe("buildTimeline", () => {
     expect(build().timeline.element.querySelector("details")).toBeNull();
   });
 
+  function unfold(element: HTMLElement): HTMLDetailsElement {
+    const details = element.querySelector("details") as HTMLDetailsElement;
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+    return details;
+  }
+
   it("folds the controller groups by default, one lane a group with a mark at each tick", () => {
     const { timeline } = build({
       loop: 120,
@@ -128,6 +135,7 @@ describe("buildTimeline", () => {
     expect(details.querySelector("summary")?.textContent).toBe(
       "Controller groups (2)",
     );
+    unfold(timeline.element);
     const lanes = details.querySelectorAll(".background-preview__lane");
     expect(lanes).toHaveLength(2);
     expect(lanes[0]?.getAttribute("aria-label")).toBe(
@@ -153,6 +161,9 @@ describe("buildTimeline", () => {
       "details",
     ) as HTMLDetailsElement;
     expect(details.open).toBe(false);
+    // Built when they are first asked for.
+    expect(details.querySelector(".background-preview__lane")).toBeNull();
+    unfold(timeline.element);
     const list = details.querySelector(".background-preview__lanes");
     expect(list?.querySelectorAll(".background-preview__lane")).toHaveLength(
       50,
@@ -161,6 +172,7 @@ describe("buildTimeline", () => {
 
   it("moves the marks when the range changes", () => {
     const { timeline } = build({ loop: 120, groups: [group("g", [30])] });
+    unfold(timeline.element);
 
     timeline.setLoop(60);
 

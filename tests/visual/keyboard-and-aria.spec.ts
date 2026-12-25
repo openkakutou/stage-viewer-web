@@ -28,6 +28,10 @@ async function loadStage(page: Page): Promise<void> {
   await expect(
     page.locator(".background-preview__stack .background-preview__canvas"),
   ).toBeVisible();
+  // The sprites arrive one by one: the picture is whole when the status is gone.
+  await expect(page.locator(".background-preview__status")).toHaveCount(0, {
+    timeout: 90_000,
+  });
   await waitForVisualReady(page);
 }
 
@@ -119,13 +123,13 @@ test("the Layers list takes a handful of Tab presses to cross, not three for eac
 }) => {
   await loadStage(page);
   const stops = await tabsToLeaveSection(page, "Layers");
-  // The panel, its help, the stage (one stop), the list (one stop), then the two actions of the row that is current.
-  expect(stops).toHaveLength(6);
+  // The panel, its help, the stage (one stop), the list (one stop), then the three actions of the row that is current (Hide, Show alone, See the source).
+  expect(stops).toHaveLength(7);
   expect(stops.filter((stop) => stop.startsWith("wuik-list-row"))).toHaveLength(
     1,
   );
   expect(stops.filter((stop) => stop.startsWith("wuik-button"))).toHaveLength(
-    2,
+    3,
   );
 });
 

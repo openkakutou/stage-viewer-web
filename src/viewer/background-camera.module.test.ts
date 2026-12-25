@@ -55,6 +55,10 @@ const SPRITE = {
 
 function defText(stageInfo: string[], camera: string[]): string {
   return [
+    // stage v0.37 floors the camera of a stage with no mugenversion 1.0/1.1:
+    // these cases measure the unfloored placement.
+    "[Info]",
+    "mugenversion = 1.1",
     "[StageInfo]",
     ...stageInfo,
     "[Camera]",

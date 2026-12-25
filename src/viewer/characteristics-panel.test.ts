@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { initAppI18n } from "../i18n/i18n.ts";
 import type { StageData } from "../wasm/types.ts";
 import { renderCharacteristicsPanel } from "./characteristics-panel.ts";
 
@@ -167,5 +168,76 @@ describe("renderCharacteristicsPanel", () => {
     renderCharacteristicsPanel(root, null);
 
     expect(root.textContent).toBe("");
+  });
+});
+
+describe("renderCharacteristicsPanel, the ground and the source of the settings", () => {
+  it("shows where the ground is, the zoffset the stage's fighters stand on, which no other section gave", () => {
+    const root = document.createElement("div");
+
+    renderCharacteristicsPanel(root, stageWith());
+
+    const ground = root.querySelector(".characteristics-panel__ground");
+    expect(ground?.querySelector("h3")?.textContent).toBe("Ground");
+    expect(ground?.textContent).toContain("220");
+  });
+
+  it("says the ground it uses when the stage links it to a layer's own", () => {
+    const root = document.createElement("div");
+    const base = stageWith();
+
+    renderCharacteristicsPanel(
+      root,
+      stageWith({ bgDef: { ...base.bgDef, zOffset: 0, resolvedZOffset: 300 } }),
+    );
+
+    const ground = root.querySelector(".characteristics-panel__ground");
+    expect(ground?.textContent).toContain("300");
+  });
+
+  it("offers the lines of [Camera], [PlayerInfo] and [StageInfo] when it is given a way to show them", () => {
+    const root = document.createElement("div");
+    const onSeeSource = vi.fn();
+
+    renderCharacteristicsPanel(root, stageWith(), onSeeSource);
+
+    const buttons = [
+      ...root.querySelectorAll<HTMLElement>(".characteristics-panel__source"),
+    ];
+    for (const button of buttons) button.click();
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "See the source",
+      "See the source",
+      "See the source",
+    ]);
+    expect(onSeeSource.mock.calls.map((call) => call[0])).toEqual([
+      { section: "Camera", key: "boundleft" },
+      { section: "PlayerInfo", key: "leftbound" },
+      { section: "StageInfo", key: "zoffset" },
+    ]);
+  });
+
+  it("names the ground and the source in French", async () => {
+    const root = document.createElement("div");
+    const instance = await initAppI18n();
+    await instance.changeLanguage("fr");
+
+    renderCharacteristicsPanel(root, stageWith(), vi.fn());
+
+    expect(
+      root.querySelector(".characteristics-panel__ground h3")?.textContent,
+    ).toBe("Sol");
+    expect(
+      root.querySelector(".characteristics-panel__source")?.textContent,
+    ).toBe("Voir la source");
+    await instance.changeLanguage("en");
+  });
+
+  it("has no such button without a way to show the lines", () => {
+    const root = document.createElement("div");
+
+    renderCharacteristicsPanel(root, stageWith());
+
+    expect(root.querySelector(".characteristics-panel__source")).toBeNull();
   });
 });

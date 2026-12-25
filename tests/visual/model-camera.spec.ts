@@ -23,7 +23,24 @@ async function openStage(page: Page): Promise<void> {
     .locator("wuik-file-drop-zone input[type=file]")
     .setInputFiles(FIXTURE);
   await expect(page.locator(".model-preview__canvas")).toBeVisible();
+  // The canvas is there before the model: a picture taken under the "Loading 3D
+  // preview…" is one no control gives back.
+  await expect(page.locator(".model-preview__loading")).toHaveCount(0);
   await waitForVisualReady(page);
+  await expectPictureStill(page);
+}
+
+/** Waits for two pictures in a row to be the same: the size of the canvas follows its box a frame after the model is drawn. */
+async function expectPictureStill(page: Page): Promise<void> {
+  let last = await picture(page);
+  await expect
+    .poll(async () => {
+      const next = await picture(page);
+      const same = next.equals(last);
+      last = next;
+      return same;
+    })
+    .toBe(true);
 }
 
 /** The picture of the model, as bytes. The model draws on demand, so a caller polls. */

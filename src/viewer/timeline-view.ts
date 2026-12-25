@@ -103,8 +103,9 @@ export function buildTimeline(
     showTick();
   };
 
-  // One lane for each controller group, folded.
-  const marksOf: Array<() => void> = [];
+  // One lane for each controller group, folded, built when first unfolded: a
+  // stage may have hundreds of marks nobody looks at.
+  let laneMarks: Array<() => void> | null = null;
   if (options.groups.length > 0) {
     const details = document.createElement("details");
     details.className = "background-preview__timeline-groups";
@@ -114,7 +115,7 @@ export function buildTimeline(
     details.append(summary, lanes);
     element.appendChild(details);
 
-    for (const group of options.groups) {
+    function buildLane(group: BGCtrlDef): () => void {
       const lane = document.createElement("div");
       lane.className = "background-preview__lane";
       const name = document.createElement("span");
@@ -145,8 +146,13 @@ export function buildTimeline(
           }),
         );
       };
-      marksOf.push(showLane);
+      return showLane;
     }
+    details.addEventListener("toggle", () => {
+      if (!details.open || laneMarks !== null) return;
+      laneMarks = options.groups.map(buildLane);
+      showLanes();
+    });
     // The lanes scroll when there are many: a focus stop, so the keys scroll them.
     lanes.tabIndex = 0;
     lanes.setAttribute("role", "group");
@@ -162,9 +168,8 @@ export function buildTimeline(
   }
 
   function showLanes(): void {
-    for (const showLane of marksOf) showLane();
+    for (const showLane of laneMarks ?? []) showLane();
   }
-  showLanes();
   translate();
   localeRefreshers.push(() => {
     translate();

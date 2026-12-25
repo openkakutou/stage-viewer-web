@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-25
+
+### Added
+
+- The stage says it is loading where one looks: a card in its middle, "Reading the sprite sheet…", then "5 of 13 pictures" with a bar, while the layers appear behind it as they come. The stage's name, the controls and the list of layers are there and usable meanwhile. It was an empty rectangle until the last sprite, the progress being in the Layers section only.
+- A picture that cannot be read is named under the stage with the reason, and on its layer's row; so is a sprite sheet that cannot be read.
+- "Ground, fighters and bounds", a switch under the stage: the ground line with its `zoffset`, a stand-in where each fighter is (the stage's own start places, or the distance slider's), the fighters' bounds, and the frame of all the camera can show, for 2D and 3D stages, in both views.
+- Choosing a layer shows how it moves, under its row: its `delta`, `velocity`, `sin.x`, `sin.y` and `id`, and the background controllers that act on it (group, type, tick, values), each with "See the source". The row gives the layer's `id`, which tells the layers of one name apart.
+- "See the source" on every layer of the Layers list, and on the Camera Bounds, Stage Boundaries and Ground of Details: a popup with the lines of the `.def` the layer or setting was read from, under the file's own line numbers, the line asked for marked (`[BG name]`, the n-th of that name; the first `boundleft`, `leftbound` or `zoffset` of its section). The stage library gives no line, so the viewer finds them in the file's own text.
+- Details shows the ground line (`zoffset`, or the ground of the layer `zoffsetlink` follows), which no section gave.
+
+### Changed
+
+- A stage opens without freezing the page: on a loaded machine, Church Beach (a 10.8 MB sheet) shows its first picture after 1.4 s instead of 16 s, and after 2.4 s instead of 59 s on a CPU slowed 4 times, where the page was held for 30 s of CPU time and now for 0.2 s (median of 3; five stages in the backlog item 032). The stage module runs in a Web Worker, started with the launch screen; the sprites a sheet stores as PNG are decoded by the browser, with the module's own pixels (checked on the 392 of the 49 sheets of the collection); the sprites of the first picture are decoded first; the screen is built in several tasks, and a 3D model's textures are sent to the graphics card one at a time.
+- A layer's row in the Layers list puts its three actions under its text (they did not fit beside it).
+- Uses web-ui-kit 0.29.4 and the stage library v0.40.0: a stage with no `[Scaling]` or a scale written as 0 is read as Ikemen GO reads it, and the layers of a stage with no `mugenversion` 1.0 or 1.1 (and no `ikemenversion`) floor the camera position, as the game does (they stood 1 to 3 px off). The tests that place a layer by hand name `mugenversion = 1.1`, so they still measure the unfloored placement.
+
 ## [0.19.0] - 2026-12-24
 
 ### Changed
@@ -186,7 +203,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.16.0...v0.17.0

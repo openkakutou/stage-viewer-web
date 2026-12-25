@@ -13,18 +13,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  closeSheet,
   closeStage,
   drawStage,
-  loadSpriteSheet,
   loadStage,
+  openSheet,
   openStage,
-  resolveSpritePixels,
+  resolveSheetSprite,
   setStageSprites,
 } from "../wasm/bridge.ts";
 import type { BGElement, Sprite } from "../wasm/types.ts";
 import { GAME_VIEW, gameWindowCamera } from "./background-camera.ts";
 import {
-  type ResolvedSpritePixels,
+  type DecodedSprite,
   buildDrawPlan,
   collectSpriteRequests,
   spriteRequestKey,
@@ -124,7 +125,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
     };
   }
   const sffBytes = new Uint8Array(readFileSync(sffLookup.path));
-  const sheetResult = await loadSpriteSheet(sffBytes, stageBridgeOptions);
+  const sheetResult = await openSheet(sffBytes, stageBridgeOptions);
   if (!sheetResult.ok) {
     return {
       status: "skipped",
@@ -138,30 +139,25 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
   }
 
   const spriteMetaByKey = new Map<string, Sprite>();
-  for (const group of sheetResult.spriteGroups) {
-    for (const sprite of group.sprites) {
-      spriteMetaByKey.set(spriteRequestKey(sprite.group, sprite.image), sprite);
-    }
+  for (const sprite of sheetResult.sprites) {
+    spriteMetaByKey.set(spriteRequestKey(sprite.group, sprite.image), sprite);
   }
 
-  const requests = collectSpriteRequests(elements, stage.animations);
-  const pixelResults = await resolveSpritePixels(
-    sffBytes,
-    requests,
-    null,
-    stageBridgeOptions,
-  );
-  const pixelsByKey = new Map<string, ResolvedSpritePixels>();
-  requests.forEach(([group, image], index) => {
-    const pixelResult = pixelResults[index];
-    if (pixelResult?.ok) {
-      pixelsByKey.set(spriteRequestKey(group, image), {
-        pixels: pixelResult.pixels,
-        width: pixelResult.width,
-        height: pixelResult.height,
+  const decodedByKey = new Map<string, DecodedSprite>();
+  for (const [group, image] of collectSpriteRequests(
+    elements,
+    stage.animations,
+  )) {
+    const decoded = resolveSheetSprite(sheetResult.handle, group, image);
+    if (decoded.ok) {
+      decodedByKey.set(spriteRequestKey(group, image), {
+        image: decoded.pixels,
+        width: decoded.width,
+        height: decoded.height,
       });
     }
-  });
+  }
+  closeSheet(sheetResult.handle);
 
   // One call for the whole tick 0, as the preview makes it.
   const opened = await openStage(stage, stageBridgeOptions);
@@ -202,7 +198,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
         );
       }
     }
-    const plan = buildDrawPlan(drawn.layers, pixelsByKey, 1);
+    const plan = buildDrawPlan(drawn.layers, decodedByKey, 1);
     const spritesOnView = plan.filter(
       (command) =>
         command.kind === "sprite" &&
@@ -211,7 +207,7 @@ async function checkStageFile(defPath: string): Promise<StageCheckOutcome> {
         command.y < GAME_VIEW.height &&
         command.y + command.height > 0,
     );
-    if (pixelsByKey.size > 0 && drawn.layers.length > 0) {
+    if (decodedByKey.size > 0 && drawn.layers.length > 0) {
       if (spritesOnView.length === 0) {
         problems.push(
           "no sprite is drawn on the game's 320x240 view at its start",

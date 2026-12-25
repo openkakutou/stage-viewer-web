@@ -14,6 +14,13 @@ describe("buildVariantPixels", () => {
     );
   });
 
+  it("reads the bytes of a masked sprite in place, with no pass over its pixels (a sheet's large sprite is millions of them)", () => {
+    const variant = buildVariantPixels(pixels, "color", true);
+
+    expect(variant.buffer).toBe(pixels.buffer);
+    expect(variant.byteOffset).toBe(pixels.byteOffset);
+  });
+
   it("makes a black silhouette with the sprite's own alpha when masked", () => {
     expect(Array.from(buildVariantPixels(pixels, "black", true))).toEqual([
       0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0,

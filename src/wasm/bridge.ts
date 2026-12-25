@@ -7,8 +7,9 @@
 // the rationale, and `stage`'s own `docs/wasm.md` for this module's JS
 // contract (`{ stage, error }`; this app is read-only, so
 // `OpenKakutouStage.save` is never called here). The same module also
-// lists and decodes a stage's `.sff` sprite sheet (`loadSpriteSheet`,
-// `resolveSprites`), so there is a single bridge and a single instantiation.
+// lists and decodes a stage's `.sff` sprite sheet (`openSheet`,
+// `sheetSpritePNG`, `resolveSheetSprite`), so there is a single bridge. It runs
+// in the thread that calls it: the app's worker (`stage-module.ts`).
 //
 // An export that hits an internal error can answer `null` instead of
 // its `{..., error}` object (stage backlog 042): every wrapper below turns
@@ -17,8 +18,8 @@ import type {
   BGCamera,
   BGView,
   DrawnLayer,
+  SheetSprite,
   Sprite,
-  SpriteGroup,
   StageData,
   StageResult,
 } from "./types.ts";
@@ -55,13 +56,20 @@ interface RawErrorResult {
   error: string | null;
 }
 
-/** The `{spriteGroups, error}` shape returned synchronously by `OpenKakutouStage.loadSpriteSheet`. */
-interface RawLoadSpriteSheetResult {
-  spriteGroups: string | null;
+/** The `{handle, spritesJSON, error}` shape returned synchronously by `OpenKakutouStage.openSheet`. */
+interface RawOpenSheetResult {
+  handle: number | null;
+  spritesJSON: string | null;
   error: string | null;
 }
 
-/** The `{pixels, width, height, error}` shape returned per request by `OpenKakutouStage.resolveSprites`. */
+/** The `{png, error}` shape returned synchronously by `OpenKakutouStage.sheetSpritePNG`. */
+interface RawSpritePNGResult {
+  png: Uint8Array | null;
+  error: string | null;
+}
+
+/** The `{pixels, width, height, error}` shape returned synchronously by `OpenKakutouStage.resolveSheetSprite`. */
 interface RawSpriteResult {
   pixels: Uint8Array | null;
   width: number;
@@ -72,12 +80,18 @@ interface RawSpriteResult {
 // Every export may answer `null` after a recovered internal error.
 interface OpenKakutouStageGlobal {
   load(defBytes: Uint8Array): RawLoadResult | null;
-  loadSpriteSheet(sffBytes: Uint8Array): RawLoadSpriteSheetResult | null;
-  resolveSprites(
-    sffBytes: Uint8Array,
-    requests: readonly (readonly [number, number])[],
-    overrideBytes: Uint8Array | null,
-  ): RawSpriteResult[] | null;
+  openSheet(sffBytes: Uint8Array): RawOpenSheetResult | null;
+  sheetSpritePNG(
+    handle: number,
+    group: number,
+    image: number,
+  ): RawSpritePNGResult | null;
+  resolveSheetSprite(
+    handle: number,
+    group: number,
+    image: number,
+  ): RawSpriteResult | null;
+  closeSheet(handle: number): RawErrorResult | null;
   openStage(stageJSON: string): RawOpenStageResult | null;
   setStageSprites(handle: number, table: Int32Array): RawErrorResult | null;
   drawStage(handle: number, requestJSON: string): RawDrawStageResult | null;
@@ -150,16 +164,18 @@ async function instantiateGoRuntime(options: WasmBridgeOptions): Promise<void> {
     options.fetchWasmExecSource ?? defaultFetchWasmExecSource;
   const fetchWasmBytes = options.fetchWasmBytes ?? defaultFetchWasmBytes;
 
-  const wasmExecSource = await fetchWasmExecSource();
+  const [wasmExecSource, wasmBytes] = await Promise.all([
+    fetchWasmExecSource(),
+    fetchWasmBytes(),
+  ]);
   // wasm_exec.js assigns `globalThis.Go = class {...}` itself — it never
   // relies on <script>/module top-level scoping — so executing its source
-  // as a function body works identically in a real browser and under
+  // as a function body works identically in a worker, in a page and under
   // jsdom/Node, without needing a DOM <script> element or a servable module
   // URL. See the ADR referenced above.
   new Function(wasmExecSource)();
 
   const go = new (getGoConstructor())();
-  const wasmBytes = await fetchWasmBytes();
   const { instance } = await WebAssembly.instantiate(
     wasmBytes as BufferSource,
     go.importObject,
@@ -171,7 +187,10 @@ async function instantiateGoRuntime(options: WasmBridgeOptions): Promise<void> {
   go.run(instance);
 }
 
-function ensureGoRuntimeReady(options: WasmBridgeOptions): Promise<void> {
+/** Fetches, compiles and starts the module ahead of the first call, or waits for it. */
+export function ensureGoRuntimeReady(
+  options: WasmBridgeOptions = {},
+): Promise<void> {
   if (!readyPromise) {
     readyPromise = instantiateGoRuntime(options).catch((err: unknown) => {
       // Allow a later call to retry instantiation instead of being stuck
@@ -229,93 +248,97 @@ function stageToJSON(stage: StageData): string {
   return json;
 }
 
-/** One sprite sheet's metadata, or a descriptive error instead of throwing. */
-export type SpriteSheetResult =
-  | { ok: true; spriteGroups: SpriteGroup[] }
+/** A sheet the module keeps, with the list of its sprites. */
+export interface OpenedSheet {
+  handle: number;
+  sprites: SheetSprite[];
+}
+
+/** Result of the typed `openSheet` wrapper. */
+export type OpenSheetResult =
+  | ({ ok: true } & OpenedSheet)
   | { ok: false; error: string };
 
 /**
- * Lists the sprites of a sprite sheet (size, axis, palette index; never
- * pixels) from raw `.sff` file bytes via the `stage` WASM module's
- * `loadSpriteSheet`, returning a typed result instead of throwing on
- * malformed input.
+ * Gives the module a `.sff` sprite sheet once and lists its sprites (metadata,
+ * never pixels), so that its sprites are taken one at a time without sending
+ * the file again. The module keeps it until `closeSheet`.
  */
-export async function loadSpriteSheet(
+export async function openSheet(
   sffBytes: Uint8Array,
   options: WasmBridgeOptions = {},
-): Promise<SpriteSheetResult> {
+): Promise<OpenSheetResult> {
   await ensureGoRuntimeReady(options);
 
-  const raw = getOpenKakutouStage().loadSpriteSheet(sffBytes);
+  const raw = getOpenKakutouStage().openSheet(sffBytes);
 
   if (raw === null) {
-    return { ok: false, error: noResultError("loadSpriteSheet") };
+    return { ok: false, error: noResultError("openSheet") };
   }
   if (raw.error !== null) {
     return { ok: false, error: raw.error };
   }
-  if (raw.spriteGroups === null) {
+  if (raw.handle === null || raw.spritesJSON === null) {
     return {
       ok: false,
-      error:
-        "OpenKakutouStage.loadSpriteSheet returned neither sprite groups nor an error",
+      error: "OpenKakutouStage.openSheet returned neither a sheet nor an error",
     };
   }
-
-  const spriteGroups = JSON.parse(raw.spriteGroups) as SpriteGroup[];
-  return { ok: true, spriteGroups };
+  const sprites = JSON.parse(raw.spritesJSON) as SheetSprite[];
+  return { ok: true, handle: raw.handle, sprites };
 }
 
-/** One decoded sprite's pixels, or a descriptive error instead of throwing. */
+/**
+ * One sprite of an opened sheet as a PNG file the browser decodes to the
+ * module's own pixels, or `null` when there is none: a sprite stored otherwise,
+ * or that cannot be read. `resolveSheetSprite` then decodes it, or says why not.
+ */
+export function sheetSpritePNG(
+  handle: number,
+  group: number,
+  image: number,
+): Uint8Array | null {
+  const raw = getOpenKakutouStage().sheetSpritePNG(handle, group, image);
+  return raw?.png ?? null;
+}
+
+/** One decoded sprite's pixels (flat RGBA, straight alpha), or a descriptive error instead of throwing. */
 export type SpritePixelResult =
   | { ok: true; pixels: Uint8Array; width: number; height: number }
   | { ok: false; error: string };
 
-/**
- * Decodes one or more sprites' actual on-screen pixels (flat RGBA, straight
- * alpha) from raw `.sff` file bytes via the `stage` WASM module's
- * `resolveSprites`. `sffBytes` is transferred once for the whole batch.
- *
- * `requests` is a list of `[group, image]` pairs, resolved in order — the
- * returned array has exactly one result per request, in the same order.
- * `overridePaletteBytes` is `null` to use each sprite's own palette (always
- * the case for a background preview — this app never edits palettes).
- */
-export async function resolveSpritePixels(
-  sffBytes: Uint8Array,
-  requests: readonly (readonly [number, number])[],
-  overridePaletteBytes: Uint8Array | null,
-  options: WasmBridgeOptions = {},
-): Promise<SpritePixelResult[]> {
-  await ensureGoRuntimeReady(options);
-
-  const raw = getOpenKakutouStage().resolveSprites(
-    sffBytes,
-    requests,
-    overridePaletteBytes,
-  );
+/** Decodes one sprite of an opened sheet in the module, with its own palette. */
+export function resolveSheetSprite(
+  handle: number,
+  group: number,
+  image: number,
+): SpritePixelResult {
+  const raw = getOpenKakutouStage().resolveSheetSprite(handle, group, image);
 
   if (raw === null) {
-    const error = noResultError("resolveSprites");
-    return requests.map((): SpritePixelResult => ({ ok: false, error }));
+    return { ok: false, error: noResultError("resolveSheetSprite") };
   }
-
-  return raw.map((entry): SpritePixelResult => {
-    if (entry.error !== null || entry.pixels === null) {
-      return {
-        ok: false,
-        error:
-          entry.error ??
-          "OpenKakutouStage.resolveSprites returned neither pixels nor an error",
-      };
-    }
+  if (raw.error !== null) {
+    return { ok: false, error: raw.error };
+  }
+  if (raw.pixels === null) {
     return {
-      ok: true,
-      pixels: entry.pixels,
-      width: entry.width,
-      height: entry.height,
+      ok: false,
+      error:
+        "OpenKakutouStage.resolveSheetSprite returned neither pixels nor an error",
     };
-  });
+  }
+  return {
+    ok: true,
+    pixels: raw.pixels,
+    width: raw.width,
+    height: raw.height,
+  };
+}
+
+/** Frees a sheet opened with `openSheet`. */
+export function closeSheet(handle: number): void {
+  getOpenKakutouStage().closeSheet(handle);
 }
 
 /**
@@ -351,7 +374,7 @@ export async function openStage(
 
 /**
  * Gives the module the sprite sheet's table (size and axis of every sprite,
- * `loadSpriteSheet`'s metadata) for a stage opened with `openStage`, so that
+ * `openSheet`'s list) for a stage opened with `openStage`, so that
  * `drawStage` can name the sprite of each layer and tell a sprite the sheet
  * lacks. A second call replaces the table.
  */

@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initAppI18n } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
-import type { SpritePixelResult, SpriteSheetResult } from "../wasm/bridge.ts";
+import type {
+  SheetListResult,
+  SpriteHandlers,
+  SpriteImageResult,
+  SpriteRequests,
+  SpriteSource,
+} from "../wasm/sprite-source.ts";
 import type {
   BGAnimation,
   BGElement,
@@ -239,36 +245,61 @@ function stageWith(
   };
 }
 
-function stubLoadSpriteSheet(result: SpriteSheetResult) {
-  return vi.fn().mockResolvedValue(result);
+/** A source that gives `sheet`, then for each sprite asked the image of the same rank in it, once each. */
+function stubSprites(
+  sheet: SheetListResult,
+  images: SpriteImageResult[],
+  asked: (requests: SpriteRequests) => void = () => {},
+): SpriteSource {
+  return (_sff, handlers) => {
+    let cancelled = false;
+    const later = (answer: () => void): void => {
+      void Promise.resolve().then(() => {
+        if (!cancelled) answer();
+      });
+    };
+    later(() => handlers.onSheet(sheet));
+    return {
+      decode(requests) {
+        asked(requests);
+        later(() => {
+          for (const [group, image] of requests) {
+            const rank = sheet.ok
+              ? sheet.sprites.findIndex(
+                  (sprite) => sprite.group === group && sprite.image === image,
+                )
+              : -1;
+            const result = images[rank];
+            if (result !== undefined) handlers.onSprite(group, image, result);
+          }
+          handlers.onDone();
+        });
+      },
+      cancel: () => {
+        cancelled = true;
+      },
+    };
+  };
 }
 
-function stubResolveSpritePixels(results: SpritePixelResult[]) {
-  return vi.fn().mockResolvedValue(results);
-}
-
-const oneValidSprite: SpriteSheetResult = {
+const oneValidSprite: SheetListResult = {
   ok: true,
-  spriteGroups: [
+  sprites: [
     {
-      index: 0,
-      sprites: [
-        {
-          group: 0,
-          image: 0,
-          width: 40,
-          height: 20,
-          axisX: 0,
-          axisY: 0,
-          palette: 0,
-        },
-      ],
+      group: 0,
+      image: 0,
+      width: 40,
+      height: 20,
+      axisX: 0,
+      axisY: 0,
+      palette: 0,
+      format: 2,
     },
   ],
 };
 
-const onePixelResult: SpritePixelResult[] = [
-  { ok: true, pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
+const onePixelResult: SpriteImageResult[] = [
+  { ok: true, image: new Uint8Array(40 * 20 * 4), width: 40, height: 20 },
 ];
 
 describe("renderBackgroundPreview", () => {
@@ -310,8 +341,7 @@ describe("renderBackgroundPreview", () => {
     ]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelectorAll(".background-preview__row")).toHaveLength(2);
@@ -328,8 +358,7 @@ describe("renderBackgroundPreview", () => {
     const stage = stageWith([element({ name: "sky" })]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelectorAll(".background-preview__row")).toHaveLength(1);
@@ -356,13 +385,12 @@ describe("renderBackgroundPreview", () => {
     const stage = stageWith([element({ sprite: { group: 9, image: 9 } })]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels([
+      spriteSource: stubSprites(oneValidSprite, [
         { ok: false, error: "not found" },
       ]),
     });
     await vi.waitFor(() => {
-      expect(root.querySelector(".background-preview__row")).not.toBeNull();
+      expect(root.querySelector(".background-preview__status")).toBeNull();
     });
 
     expect(root.querySelector(".background-preview__row")?.textContent).toMatch(
@@ -370,23 +398,317 @@ describe("renderBackgroundPreview", () => {
     );
   });
 
-  it("shows a spinner alongside the decoding-sprites status, removed once decoding finishes", async () => {
+  /** A source the test answers for, by hand. */
+  function manualSource() {
+    const feed = { decode: vi.fn(), cancel: vi.fn() };
+    let handlers: SpriteHandlers | undefined;
+    const spriteSource: SpriteSource = (_sff, given) => {
+      handlers = given;
+      return feed;
+    };
+    return {
+      spriteSource,
+      feed,
+      get handlers(): SpriteHandlers {
+        if (handlers === undefined) throw new Error("not asked yet");
+        return handlers;
+      },
+    };
+  }
+
+  function sheetOf(...images: number[]): SheetListResult {
+    return {
+      ok: true,
+      sprites: images.map((image) => ({
+        group: 0,
+        image,
+        width: 40,
+        height: 20,
+        axisX: 0,
+        axisY: 0,
+        palette: 0,
+        format: 2,
+      })),
+    };
+  }
+
+  const picture = onePixelResult[0] as SpriteImageResult;
+
+  it("shows on the stage that it is loading, with the layers and the controls already there, before anything has come", () => {
     const root = document.createElement("div");
-    const stage = stageWith([element()]);
+
+    renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
+      spriteSource: manualSource().spriteSource,
+    });
+
+    const waiting = root.querySelector(
+      ".background-preview__stack .background-preview__status",
+    );
+    expect(waiting?.textContent).toContain("Reading the sprite sheet…");
+    expect(root.querySelectorAll(".background-preview__row")).toHaveLength(1);
+    expect(root.querySelector(".background-preview__controls")).not.toBeNull();
+  });
+
+  it("asks for the sprites of the first picture first, those of the later frames after", async () => {
+    const source = manualSource();
+    const animation: BGAnimation = {
+      frames: [0, 1].map((image) => ({
+        sprite: { group: 0, image },
+        time: 10,
+      })),
+      loopStart: 0,
+    };
+    const stage = stageWith(
+      [
+        element({ type: "anim", actionNumber: 5 }),
+        element({ sprite: { group: 0, image: 2 } }),
+      ],
+      { "5": animation },
+    );
+
+    renderBackgroundPreview(
+      document.createElement("div"),
+      stage,
+      new Uint8Array(),
+      { spriteSource: source.spriteSource, drawComposition: vi.fn() },
+    );
+    source.handlers.onSheet(sheetOf(0, 1, 2));
+
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+    expect(source.feed.decode.mock.calls[0]?.[0]).toEqual([
+      [0, 0],
+      [0, 2],
+      [0, 1],
+    ]);
+  });
+
+  it("draws the pictures as they come, counted on the stage until the last", async () => {
+    const root = document.createElement("div");
+    const source = manualSource();
+    const drawComposition = vi.fn();
+    const stage = stageWith([
+      element(),
+      element({ sprite: { group: 0, image: 1 } }),
+    ]);
+    const drawnLayers = () =>
+      (drawComposition.mock.calls.at(-1)?.[1] as DrawCommand[]).map(
+        (command) => [command.elementIndex, command.kind],
+      );
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: source.spriteSource,
+      drawComposition,
     });
+    source.handlers.onSheet(sheetOf(0, 1));
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+    // A picture still to come is not the box of one that is missing.
+    expect(drawnLayers()).toEqual([]);
+    expect(root.querySelector("canvas")?.hidden).toBe(true);
+
+    source.handlers.onSprite(0, 1, picture);
+    await vi.waitFor(() => expect(drawnLayers()).toEqual([[1, "sprite"]]));
+    expect(root.querySelector("canvas")?.hidden).toBe(false);
+    const status = root.querySelector(".background-preview__status");
+    expect(status?.textContent).toContain("1 of 2 pictures");
+    // What has come may be next to nothing: the middle says there is more.
+    expect(status?.classList).not.toContain("stage-loading--aside");
+
+    source.handlers.onSprite(0, 0, picture);
+    source.handlers.onDone();
+    expect(drawnLayers()).toEqual([
+      [0, "sprite"],
+      [1, "sprite"],
+    ]);
+    expect(root.querySelector(".background-preview__status")).toBeNull();
+  });
+
+  it("leaves the middle of the stage once the picture is whole, the later frames still coming", async () => {
+    const root = document.createElement("div");
+    const source = manualSource();
+    const frames = [0, 1].map((image) => ({
+      sprite: { group: 0, image },
+      time: 10,
+    }));
+    renderBackgroundPreview(
+      root,
+      stageWith([element({ type: "anim", actionNumber: 5 })], {
+        "5": { frames, loopStart: 0 },
+      }),
+      new Uint8Array(),
+      { spriteSource: source.spriteSource, drawComposition: vi.fn() },
+    );
+    source.handlers.onSheet(sheetOf(0, 1));
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+
+    source.handlers.onSprite(0, 0, picture);
 
     const status = root.querySelector(".background-preview__status");
-    expect(status).not.toBeNull();
-    expect(status?.querySelector("wuik-spinner")).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(status?.classList).toContain("stage-loading--aside"),
+    );
+    expect(status?.textContent).toContain("1 of 2 pictures");
+  });
 
-    await vi.waitFor(() => {
-      expect(root.querySelector(".background-preview__row")).not.toBeNull();
+  it("never draws a picture still to come as a missing one, whatever is drawn while the sprites are asked for", async () => {
+    const source = manualSource();
+    const drawComposition = vi.fn();
+    const actions = renderBackgroundPreview(
+      document.createElement("div"),
+      stageWith([element()]),
+      new Uint8Array(),
+      { spriteSource: source.spriteSource, drawComposition },
+    );
+
+    source.handlers.onSheet(sheetOf(0));
+    actions?.step();
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+    await vi.waitFor(() => expect(drawStage).toHaveBeenCalledTimes(2));
+
+    const kinds = drawComposition.mock.calls.flatMap((call) =>
+      (call[1] as DrawCommand[]).map((command) => command.kind),
+    );
+    expect(kinds).toEqual([]);
+  });
+
+  it("does not draw again for a picture that nothing shows yet", async () => {
+    const source = manualSource();
+    const drawComposition = vi.fn();
+    const frames = [0, 1].map((image) => ({
+      sprite: { group: 0, image },
+      time: 10,
+    }));
+    renderBackgroundPreview(
+      document.createElement("div"),
+      stageWith([element({ type: "anim", actionNumber: 5 })], {
+        "5": { frames, loopStart: 0 },
+      }),
+      new Uint8Array(),
+      { spriteSource: source.spriteSource, drawComposition },
+    );
+    source.handlers.onSheet(sheetOf(0, 1));
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+    const before = drawComposition.mock.calls.length;
+
+    source.handlers.onSprite(0, 1, picture);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(drawComposition.mock.calls.length).toBe(before);
+  });
+
+  it("names a picture that cannot be read, under the stage and on its layer's row, and draws the others", async () => {
+    const root = document.createElement("div");
+    const source = manualSource();
+    const drawComposition = vi.fn();
+    renderBackgroundPreview(
+      root,
+      stageWith([element(), element({ sprite: { group: 0, image: 1 } })]),
+      new Uint8Array(),
+      { spriteSource: source.spriteSource, drawComposition },
+    );
+    source.handlers.onSheet(sheetOf(0, 1));
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+
+    source.handlers.onSprite(0, 0, { ok: false, error: "wrong checksum" });
+    source.handlers.onSprite(0, 1, picture);
+    source.handlers.onDone();
+
+    expect(
+      root.querySelector(".background-preview__unreadable")?.textContent,
+    ).toBe("Pictures that cannot be read: 0,0 (wrong checksum)");
+    const rows = root.querySelectorAll(".background-preview__row");
+    expect(rows[0]?.textContent).toContain("its picture cannot be read");
+    expect(rows[1]?.textContent).not.toContain("cannot be read");
+    const plan = drawComposition.mock.calls.at(-1)?.[1] as DrawCommand[];
+    expect(plan.map((command) => command.kind)).toEqual([
+      "placeholder",
+      "sprite",
+    ]);
+  });
+
+  it("does not open the stage in the module before the sheet's list has come, even when played", async () => {
+    const root = document.createElement("div");
+    renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
+      spriteSource: manualSource().spriteSource,
+      drawComposition: vi.fn(),
+    })?.step();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect(openStage).not.toHaveBeenCalled();
+  });
+
+  it("gives back the memory of its pictures when another stage replaces it, and of those that come after", async () => {
+    const root = document.createElement("div");
+    const source = manualSource();
+    const bitmap = () => ({ width: 40, height: 20, close: vi.fn() });
+    const [drawn, late] = [bitmap(), bitmap()];
+    const answer = (image: unknown): SpriteImageResult => ({
+      ok: true,
+      image: image as ImageBitmap,
+      width: 40,
+      height: 20,
     });
-    expect(root.querySelector(".background-preview__status")).toBeNull();
+    renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
+      spriteSource: source.spriteSource,
+      drawComposition: vi.fn(),
+    });
+    source.handlers.onSheet(sheetOf(0));
+    await vi.waitFor(() => expect(source.feed.decode).toHaveBeenCalled());
+    source.handlers.onSprite(0, 0, answer(drawn));
+
+    renderBackgroundPreview(root, null, null);
+    source.handlers.onSprite(0, 0, answer(late));
+
+    expect(source.feed.cancel).toHaveBeenCalled();
+    expect(drawn.close).toHaveBeenCalled();
+    expect(late.close).toHaveBeenCalled();
+  });
+
+  it("shows the ground, the fighters and the bounds on the stage when asked, where the camera is", async () => {
+    const root = document.createElement("div");
+    const stage = stageWith([element()]);
+    stage.bgDef.resolvedZOffset = 200;
+    const actions = renderBackgroundPreview(root, stage, new Uint8Array(), {
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
+      drawComposition: vi.fn(),
+    });
+    const ground = () =>
+      root
+        .querySelector(".background-preview__stack .match-marks__line--ground")
+        ?.getAttribute("d");
+    expect(ground()).toBeUndefined();
+
+    const control = root.querySelector(
+      ".background-preview__marks",
+    ) as HTMLElement & { checked: boolean };
+    control.checked = true;
+    control.dispatchEvent(new CustomEvent("wuik-change"));
+    expect(ground()).toBe("M 0 200 H 320");
+
+    control.checked = false;
+    control.dispatchEvent(new CustomEvent("wuik-change"));
+    expect(ground()).toBeUndefined();
+    expect(actions).toBeDefined();
+  });
+
+  it("gives each 2D layer's row an action that asks for the .def lines of that layer, when it is given a way to show them", async () => {
+    const root = document.createElement("div");
+    const stage = stageWith([element(), element({ name: "second" })]);
+    const onSeeSource = vi.fn();
+
+    renderBackgroundPreview(root, stage, new Uint8Array(), {
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
+      onSeeSource,
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelectorAll(".background-preview__source")).toHaveLength(
+        2,
+      );
+    });
+    (
+      root.querySelectorAll(".background-preview__source")[1] as HTMLElement
+    ).click();
+
+    expect(onSeeSource).toHaveBeenCalledWith(1);
   });
 
   it("degrades to showing the list (every reference unresolved) instead of hanging when the WASM module itself fails to start", async () => {
@@ -394,14 +716,11 @@ describe("renderBackgroundPreview", () => {
     const stage = stageWith([element()]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: vi.fn().mockRejectedValue(new Error("network error")),
-      resolveSpritePixels: vi
-        .fn()
-        .mockRejectedValue(new Error("network error")),
+      spriteSource: stubSprites({ ok: false, error: "network error" }, []),
     });
 
     await vi.waitFor(() => {
-      expect(root.querySelector(".background-preview__row")).not.toBeNull();
+      expect(root.querySelector(".background-preview__status")).toBeNull();
     });
     expect(root.querySelector(".background-preview__status")).toBeNull();
     expect(root.querySelector(".background-preview__row")?.textContent).toMatch(
@@ -416,11 +735,10 @@ describe("renderBackgroundPreview", () => {
     ]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels([]),
+      spriteSource: stubSprites(oneValidSprite, []),
     });
     await vi.waitFor(() => {
-      expect(root.querySelector(".background-preview__row")).not.toBeNull();
+      expect(root.querySelector(".background-preview__status")).toBeNull();
     });
 
     const rowText =
@@ -442,11 +760,10 @@ describe("renderBackgroundPreview", () => {
     );
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
-      expect(root.querySelector(".background-preview__row")).not.toBeNull();
+      expect(root.querySelector(".background-preview__status")).toBeNull();
     });
     await vi.waitFor(() => {
       const rowText =
@@ -468,8 +785,7 @@ describe("renderBackgroundPreview", () => {
     );
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
 
     await vi.waitFor(() => {
@@ -523,14 +839,13 @@ describe("renderBackgroundPreview", () => {
       const drawComposition = vi.fn();
 
       renderBackgroundPreview(root, stage, new Uint8Array(), {
-        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-        resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+        spriteSource: stubSprites(oneValidSprite, onePixelResult),
         drawComposition,
         requestAnimationFrame: raf.requestAnimationFrame,
         cancelAnimationFrame: raf.cancelAnimationFrame,
       });
       await vi.waitFor(() => {
-        expect(root.querySelector(".background-preview__row")).not.toBeNull();
+        expect(root.querySelector(".background-preview__status")).toBeNull();
       });
 
       return { root, drawComposition };
@@ -632,44 +947,41 @@ describe("renderBackgroundPreview", () => {
         width: number;
       }[];
 
-      const twoSpriteSheet: SpriteSheetResult = {
+      const twoSpriteSheet: SheetListResult = {
         ok: true,
-        spriteGroups: [
+        sprites: [
           {
-            index: 0,
-            sprites: [
-              {
-                group: 0,
-                image: 0,
-                width: 40,
-                height: 20,
-                axisX: 0,
-                axisY: 0,
-                palette: 0,
-              },
-              {
-                group: 0,
-                image: 1,
-                width: 20,
-                height: 10,
-                axisX: 0,
-                axisY: 0,
-                palette: 0,
-              },
-            ],
+            group: 0,
+            image: 0,
+            width: 40,
+            height: 20,
+            axisX: 0,
+            axisY: 0,
+            palette: 0,
+            format: 2,
+          },
+          {
+            group: 0,
+            image: 1,
+            width: 20,
+            height: 10,
+            axisX: 0,
+            axisY: 0,
+            palette: 0,
+            format: 2,
           },
         ],
       };
-      const twoSpritePixels: SpritePixelResult[] = [
+      const twoSpritePixels: SpriteImageResult[] = [
         {
           ok: true,
-          pixels: new Uint8Array(40 * 20 * 4),
+          image: new Uint8Array(40 * 20 * 4),
           width: 40,
           height: 20,
         },
         {
           ok: true,
-          pixels: new Uint8Array(20 * 10 * 4),
+          image: new Uint8Array(20 * 10 * 4),
           width: 20,
           height: 10,
         },
@@ -687,8 +999,8 @@ describe("renderBackgroundPreview", () => {
         elements: BGElement[];
         animations?: Record<string, BGAnimation> | null;
         anyActionController?: boolean;
-        sheet?: SpriteSheetResult;
-        pixels?: SpritePixelResult[];
+        sheet?: SheetListResult;
+        pixels?: SpriteImageResult[];
       }) {
         const raf = fakeRaf();
         const root = document.createElement("div");
@@ -706,12 +1018,13 @@ describe("renderBackgroundPreview", () => {
             : null,
         };
         const drawComposition = vi.fn();
-        const resolveSpritePixels = stubResolveSpritePixels(
-          options.pixels ?? onePixelResult,
-        );
+        const asked = vi.fn();
         renderBackgroundPreview(root, stage, new Uint8Array(), {
-          loadSpriteSheet: stubLoadSpriteSheet(options.sheet ?? oneValidSprite),
-          resolveSpritePixels,
+          spriteSource: stubSprites(
+            options.sheet ?? oneValidSprite,
+            options.pixels ?? onePixelResult,
+            asked,
+          ),
           drawComposition,
           requestAnimationFrame: raf.requestAnimationFrame,
           cancelAnimationFrame: raf.cancelAnimationFrame,
@@ -728,7 +1041,7 @@ describe("renderBackgroundPreview", () => {
             bubbles: true,
           }),
         );
-        return { root, raf, drawComposition, resolveSpritePixels };
+        return { root, raf, drawComposition, asked };
       }
 
       async function fireFrame(
@@ -825,18 +1138,17 @@ describe("renderBackgroundPreview", () => {
               }),
             })),
         );
-        const { root, raf, drawComposition, resolveSpritePixels } =
-          await renderPlaying({
-            elements: [
-              element({ type: "anim", actionNumber: 200, name: "torch" }),
-            ],
-            animations: { "200": action200, "300": action300 },
-            anyActionController: true,
-            sheet: twoSpriteSheet,
-            pixels: twoSpritePixels,
-          });
+        const { root, raf, drawComposition, asked } = await renderPlaying({
+          elements: [
+            element({ type: "anim", actionNumber: 200, name: "torch" }),
+          ],
+          animations: { "200": action200, "300": action300 },
+          anyActionController: true,
+          sheet: twoSpriteSheet,
+          pixels: twoSpritePixels,
+        });
         // Both actions' sprites are decoded: a controller may switch the action.
-        expect(resolveSpritePixels.mock.calls[0]?.[1]).toEqual([
+        expect(asked.mock.calls[0]?.[0]).toEqual([
           [0, 0],
           [0, 1],
         ]);
@@ -857,7 +1169,7 @@ describe("renderBackgroundPreview", () => {
       });
 
       it("decodes only each element's own action sprites for a stage without a controller that switches an animation", async () => {
-        const { resolveSpritePixels } = await renderPlaying({
+        const { asked } = await renderPlaying({
           elements: [
             element({ type: "anim", actionNumber: 200, name: "torch" }),
           ],
@@ -866,7 +1178,7 @@ describe("renderBackgroundPreview", () => {
           pixels: twoSpritePixels,
         });
 
-        expect(resolveSpritePixels.mock.calls[0]?.[1]).toEqual([[0, 0]]);
+        expect(asked.mock.calls[0]?.[0]).toEqual([[0, 0]]);
       });
 
       it("keeps playing and draws the last layers when a tick's drawing fails, by rejection or by a typed error", async () => {
@@ -947,8 +1259,7 @@ describe("renderBackgroundPreview", () => {
     const stage = stageWith([element()]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
@@ -970,11 +1281,10 @@ describe("renderBackgroundPreview", () => {
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels([
+      spriteSource: stubSprites(oneValidSprite, [
         onePixelResult[0],
         onePixelResult[0],
-      ] as SpritePixelResult[]),
+      ] as SpriteImageResult[]),
       drawComposition,
     });
     await vi.waitFor(() => {
@@ -1017,10 +1327,9 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       stageWith([element({ name: "sky" })]),
       new Uint8Array(),
       {
-        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-        resolveSpritePixels: stubResolveSpritePixels([
+        spriteSource: stubSprites(oneValidSprite, [
           onePixelResult[0],
-        ] as SpritePixelResult[]),
+        ] as SpriteImageResult[]),
         drawComposition,
         renderModelPreview,
         modelAssets: noModel,
@@ -1043,10 +1352,9 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
     const stage = stageWith([element({ name: "sky" })]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels([
+      spriteSource: stubSprites(oneValidSprite, [
         onePixelResult[0],
-      ] as SpritePixelResult[]),
+      ] as SpriteImageResult[]),
       drawComposition,
       renderModelPreview,
       modelAssets: successModel,
@@ -1092,10 +1400,9 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       stageWith([element({ name: "sky" })]),
       new Uint8Array(),
       {
-        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-        resolveSpritePixels: stubResolveSpritePixels([
+        spriteSource: stubSprites(oneValidSprite, [
           onePixelResult[0],
-        ] as SpritePixelResult[]),
+        ] as SpriteImageResult[]),
         drawComposition,
         renderModelPreview: vi.fn().mockReturnValue(control),
         modelAssets: successModel,
@@ -1121,10 +1428,9 @@ describe("renderBackgroundPreview — 3D model layer (backlog item 006)", () => 
       stageWith([element({ name: "sky" })]),
       new Uint8Array(),
       {
-        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-        resolveSpritePixels: stubResolveSpritePixels([
+        spriteSource: stubSprites(oneValidSprite, [
           onePixelResult[0],
-        ] as SpritePixelResult[]),
+        ] as SpriteImageResult[]),
         renderModelPreview,
         modelAssets: failedModel,
       },
@@ -1225,8 +1531,7 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
   ): Promise<HTMLElement> {
     const root = document.createElement("div");
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       ...extra,
     });
     await vi.waitFor(() => {
@@ -1350,8 +1655,7 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
     const renderModelPreview = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       renderModelPreview,
       modelAssets: {
         status: "success",
@@ -1400,8 +1704,7 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
     ) {
       const drawComposition = vi.fn();
       renderBackgroundPreview(root, stage, new Uint8Array(), {
-        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-        resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+        spriteSource: stubSprites(oneValidSprite, onePixelResult),
         drawComposition,
         ...extra,
       });
@@ -1443,6 +1746,7 @@ describe("renderBackgroundPreview — the camera the module places the layers fo
           axisX: 0,
           axisY: 0,
           palette: 0,
+          format: 2,
         },
       ]);
       // Drawn on that handle, at the successive ticks.
@@ -1604,8 +1908,7 @@ describe("renderBackgroundPreview — missing localcoord fallback (backlog item 
     const stage = stageWithMissingLocalcoord([element()]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
@@ -1627,8 +1930,7 @@ describe("renderBackgroundPreview — missing localcoord fallback (backlog item 
     stage.bgDef.localCoordHeight = 720;
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
@@ -1672,8 +1974,7 @@ describe("renderBackgroundPreview — missing localcoord fallback (backlog item 
     stage.bgDef.localCoordHeight = 480;
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
@@ -1723,8 +2024,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const stage = stageWithBounds([element({ startX: 1000, startY: 1000 })]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(root.querySelector<HTMLCanvasElement>("canvas")?.hidden).toBe(
@@ -1748,8 +2048,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const stage = stageWithBounds([element({ startX: 5000, startY: 5000 })]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       renderModelPreview: vi.fn(),
       modelAssets: {
         status: "success",
@@ -1783,8 +2082,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       drawComposition,
     });
     await vi.waitFor(() => {
@@ -1823,8 +2121,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       drawComposition,
     });
     await vi.waitFor(() => {
@@ -1849,8 +2146,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const drawComposition = vi.fn();
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       drawComposition,
     });
     await vi.waitFor(() => {
@@ -1890,8 +2186,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     };
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       drawComposition,
       requestAnimationFrame,
       cancelAnimationFrame,
@@ -1925,8 +2220,7 @@ describe("renderBackgroundPreview — overview/game-window view toggle (backlog 
     const stage = stageWithBounds([element({ startX: 1000, startY: 1000 })]);
 
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
     });
     await vi.waitFor(() => {
       expect(
@@ -1968,8 +2262,7 @@ describe("renderBackgroundPreview — blended layers (backlog items 022, 026)", 
       stageWith([element({ name: "sky" }), element({ name: "grade" })]),
       new Uint8Array(),
       {
-        loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-        resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+        spriteSource: stubSprites(oneValidSprite, onePixelResult),
         drawComposition,
       },
     );
@@ -1994,25 +2287,18 @@ describe("renderBackgroundPreview — blended layers (backlog items 022, 026)", 
 });
 
 describe("renderBackgroundPreview — layers list in its own container", () => {
-  it("builds the layer list, and its decoding status, in the given container instead of beside the stage", async () => {
+  it("builds the layer list in the given container instead of beside the stage", () => {
     const root = document.createElement("div");
     const layersRoot = document.createElement("div");
 
     renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       layersRoot,
     });
 
     expect(
-      layersRoot.querySelector(".background-preview__status"),
-    ).not.toBeNull();
-    await vi.waitFor(() => {
-      expect(
-        layersRoot.querySelectorAll(".background-preview__row"),
-      ).toHaveLength(1);
-    });
-    expect(layersRoot.querySelector(".background-preview__status")).toBeNull();
+      layersRoot.querySelectorAll(".background-preview__row"),
+    ).toHaveLength(1);
     expect(root.querySelector(".background-preview__row")).toBeNull();
     expect(root.querySelector(".background-preview__stack")).not.toBeNull();
   });
@@ -2022,8 +2308,7 @@ describe("renderBackgroundPreview — layers list in its own container", () => {
     const layersRoot = document.createElement("div");
 
     renderBackgroundPreview(root, stageWith([element()]), new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       layersRoot,
     });
     await vi.waitFor(() => {
@@ -2056,12 +2341,12 @@ describe("renderBackgroundPreview — the camera, the playback buttons and the l
     );
     stage.cameraBounds = bounds;
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(
+      spriteSource: stubSprites(
+        oneValidSprite,
         Array.from(
           { length: layerCount },
           () => onePixelResult[0],
-        ) as SpritePixelResult[],
+        ) as SpriteImageResult[],
       ),
       ...extra,
     });
@@ -2395,12 +2680,12 @@ describe("renderBackgroundPreview — a 3D stage's camera, layers and zoom", () 
     const control = fakeControl();
     const drawComposition = vi.fn();
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(
+      spriteSource: stubSprites(
+        oneValidSprite,
         Array.from(
           { length: layerCount },
           () => onePixelResult[0],
-        ) as SpritePixelResult[],
+        ) as SpriteImageResult[],
       ),
       drawComposition,
       renderModelPreview: vi.fn().mockReturnValue(control),
@@ -2631,8 +2916,7 @@ describe("renderBackgroundPreview — the timeline", () => {
     });
     shape(stage);
     renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       ...extra,
     });
     await vi.waitFor(() => {
@@ -2827,8 +3111,8 @@ describe("renderBackgroundPreview — the timeline", () => {
 
     const details = root.querySelector("details") as HTMLDetailsElement;
     expect(details.open).toBe(false);
-    expect(details.querySelectorAll(".background-preview__lane")).toHaveLength(
-      1,
+    expect(details.querySelector("summary")?.textContent).toBe(
+      "Controller groups (1)",
     );
   });
 });
@@ -2866,8 +3150,7 @@ describe("renderBackgroundPreview — the speed and the actions of the shortcuts
     stage.cameraBounds = { left: -100, right: 300, high: -60, low: 20 };
     shape(stage);
     const actions = renderBackgroundPreview(root, stage, new Uint8Array(), {
-      loadSpriteSheet: stubLoadSpriteSheet(oneValidSprite),
-      resolveSpritePixels: stubResolveSpritePixels(onePixelResult),
+      spriteSource: stubSprites(oneValidSprite, onePixelResult),
       ...extra,
     });
     await vi.waitFor(() => {

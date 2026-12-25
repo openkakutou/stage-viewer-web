@@ -15,6 +15,7 @@ import type * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { onLocaleChange, t } from "../i18n/i18n.ts";
 import type { ModelAssetsResolution } from "../input/model-assets.ts";
+import { inLaterTask } from "../page-tasks.ts";
 import type { BGCamera, StageData } from "../wasm/types.ts";
 import { gameWindowCamera } from "./background-camera.ts";
 import {
@@ -87,9 +88,30 @@ export interface ModelPreviewOptions {
   ResizeObserverCtor?: typeof ResizeObserver;
 }
 
-/** Copies `bytes` into a fresh, non-shared `ArrayBuffer` slice for a loader's `.parse()` call. */
+/** The bytes as the `ArrayBuffer` a loader's `.parse()` takes, copied only when they are a part of a larger one. */
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer as ArrayBuffer;
+  }
   return bytes.slice().buffer as ArrayBuffer;
+}
+
+/** Every texture the materials under `scene` read, each once: held by the material itself, or by a uniform of its own shader. */
+function texturesOf(scene: THREE.Object3D): Set<THREE.Texture> {
+  const textures = new Set<THREE.Texture>();
+  scene.traverse((node) => {
+    const material = (node as THREE.Mesh).material ?? [];
+    for (const one of [material].flat()) {
+      const uniforms = (one as THREE.ShaderMaterial).uniforms ?? {};
+      const held = Object.values(uniforms).map((uniform) => uniform.value);
+      for (const value of [...Object.values(one), ...held]) {
+        if ((value as THREE.Texture | null)?.isTexture) {
+          textures.add(value as THREE.Texture);
+        }
+      }
+    }
+  });
+  return textures;
 }
 
 async function defaultCreateRenderer(
@@ -532,6 +554,15 @@ export function renderModelPreview(
     }
 
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
+
+    // The first draw would send every texture to the graphics card in one task
+    // (4 s of a model's 5 on a slow machine): one a task, the page answering in
+    // between.
+    for (const texture of texturesOf(scene)) {
+      renderer.initTexture(texture);
+      await new Promise<void>((resolve) => inLaterTask(resolve));
+      if (disposed || renderer === null) return;
+    }
 
     loadingBanner.banner.remove();
     loadingText = null;

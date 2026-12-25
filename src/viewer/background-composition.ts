@@ -4,11 +4,13 @@
 // is not decided here: the `stage` module says which layers to draw, in which
 // order, with which sprite, place and blend (`drawStage`, backlog item 026);
 // this file only turns its answer into draw commands.
+import type { SpriteImage } from "../wasm/sheet-decoder.ts";
 import type {
   BGAnimation,
   BGBlend,
   BGElement,
   BGPlacement,
+  BGView,
   DrawnLayer,
 } from "../wasm/types.ts";
 
@@ -146,9 +148,9 @@ export function collectSpriteRequests(
   return requests;
 }
 
-/** A resolved sprite's actual decoded pixels, at its own native resolution. */
-export interface ResolvedSpritePixels {
-  pixels: Uint8Array;
+/** A decoded sprite, at its own native resolution. */
+export interface DecodedSprite {
+  image: SpriteImage;
   width: number;
   height: number;
 }
@@ -200,6 +202,43 @@ export function placementBox(placement: BGPlacement): {
   };
 }
 
+/** Whether one of the copies of a placed sprite may be in sight. */
+function isInSight(placement: BGPlacement, view: BGView): boolean {
+  if (placement.countX * placement.countY > 1) return true;
+  const box = placementBox(placement);
+  return (
+    box.x < view.width &&
+    box.y < view.height &&
+    box.x + box.width > 0 &&
+    box.y + box.height > 0
+  );
+}
+
+/**
+ * The requests in the order the preview needs them: the sprites of `layers`
+ * (what the module draws now, back to front) that are in sight, then those that
+ * are not, then the ones only a later tick shows.
+ */
+export function firstPictureFirst(
+  requests: readonly [number, number][],
+  layers: readonly DrawnLayer[],
+  view: BGView,
+): [number, number][] {
+  const inSight = layers.filter((layer) => isInSight(layer.placement, view));
+  const left = new Map(
+    requests.map((request) => [spriteRequestKey(...request), request]),
+  );
+  const ordered: [number, number][] = [];
+  for (const layer of [...inSight, ...layers]) {
+    const key = spriteRequestKey(layer.group, layer.image);
+    const request = left.get(key);
+    if (request === undefined) continue;
+    left.delete(key);
+    ordered.push(request);
+  }
+  return [...ordered, ...left.values()];
+}
+
 /** One instruction to draw either a decoded sprite or a placeholder tile at a canvas position. */
 export type DrawCommand =
   | {
@@ -213,10 +252,10 @@ export type DrawCommand =
       height: number;
       /** Where and how the sprite is drawn, tiles and clip included, in canvas pixels. */
       placement: BGPlacement;
-      /** The decoded sprite pixel buffer's own native size, matching `pixels` exactly. */
+      /** The decoded sprite's own native size. */
       pixelWidth: number;
       pixelHeight: number;
-      pixels: Uint8Array;
+      image: SpriteImage;
       /** How the sprite is combined with what is behind it (see `drawBlendedSprite`). */
       blend: BGBlend;
       /** Canvas pixels per view pixel: a trapezoid is cut into bands of 2 view pixels. */
@@ -236,13 +275,13 @@ export type DrawCommand =
  * data, no canvas/DOM involved. `layers` is the module's answer for the tick:
  * the layers to draw, already back to front, with their places in view pixels;
  * `factor` is the canvas pixels per view pixel. A layer the module marks a
- * placeholder (its sprite is not in the sheet), or whose pixels were not
+ * placeholder (its sprite is not in the sheet), or that was not
  * decoded, is a `"placeholder"` box at its place; any other is a `"sprite"`
  * command with its blend.
  */
 export function buildDrawPlan(
   layers: readonly DrawnLayer[],
-  pixelsByKey: ReadonlyMap<string, ResolvedSpritePixels>,
+  decodedByKey: ReadonlyMap<string, DecodedSprite>,
   factor: number,
 ): DrawCommand[] {
   const commands: DrawCommand[] = [];
@@ -253,7 +292,7 @@ export function buildDrawPlan(
     const elementIndex = layer.index;
     const resolved = layer.placeholder
       ? undefined
-      : pixelsByKey.get(spriteRequestKey(layer.group, layer.image));
+      : decodedByKey.get(spriteRequestKey(layer.group, layer.image));
     if (resolved === undefined) {
       commands.push({ kind: "placeholder", elementIndex, ...box });
       continue;
@@ -265,7 +304,7 @@ export function buildDrawPlan(
       placement,
       pixelWidth: resolved.width,
       pixelHeight: resolved.height,
-      pixels: resolved.pixels,
+      image: resolved.image,
       blend: layer.blend,
       factor,
     });

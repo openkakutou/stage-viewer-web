@@ -34,6 +34,8 @@ export interface CameraController {
   /** The distance of the two fighters, in view pixels; `null` is the round start. */
   fightersDistance(): number | null;
   setFightersDistance(distance: number | null): void;
+  /** The zoom the game's camera has with the fighters at that distance, whatever the view. */
+  matchZoom(): number;
   /** Whether the stage zooms with the fighters' distance at all. */
   zoomEnabled(): boolean;
   /** The camera at its start, at the zoom of the round start. */
@@ -81,6 +83,7 @@ export function createCameraController(
       keepInside();
       onChange();
     },
+    matchZoom: zoom,
     zoomEnabled: () => matchZoomEnabled(stage),
     reset() {
       position = { x: 0, y: 0 };

@@ -1,7 +1,7 @@
 /*
  * Page rules, shell, launch screen and the stage screens. Every value is a
- * `web-ui-kit` design token; the one literal is the 640px media query, which
- * `matchMedia` and CSS cannot take from a token.
+ * `web-ui-kit` design token, but the media and container queries, which cannot
+ * take one, and the marks drawn on the stage's own picture.
  */
 
 html,
@@ -281,6 +281,15 @@ wuik-app-shell {
   max-width: none;
 }
 
+/* The three actions of a layer do not fit beside its text in the list's column: they go under it. */
+.layers-layout .background-preview__item {
+  flex-wrap: wrap;
+}
+
+.layers-layout .background-preview__row {
+  flex-basis: 100%;
+}
+
 /* Preview: the stage takes every pixel the header and controls leave. */
 .workspace-shell__section-content--preview {
   overflow: hidden;
@@ -431,13 +440,194 @@ wuik-app-shell {
   gap: var(--wuik-space-2);
 }
 
-.background-preview__status {
+/*
+ * What the stage shows while its pictures come: a card in its middle until the
+ * picture is whole, then a strip along its bottom edge.
+ */
+.stage-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.stage-loading__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: var(--wuik-space-2);
-  min-height: 1.2em;
+  width: min(18rem, 80%);
+  padding: var(--wuik-space-3) var(--wuik-space-4);
+  background: var(--wuik-color-surface);
+  border: var(--wuik-border-width) solid var(--wuik-color-border);
+  border-radius: var(--wuik-radius-card);
+  box-shadow: var(--wuik-shadow-card);
+  box-sizing: border-box;
+  color: var(--wuik-color-text);
+  font-size: var(--wuik-font-size-base);
+}
+.stage-loading__card wuik-progress {
+  width: 100%;
+}
+.stage-loading__count {
+  font-variant-numeric: tabular-nums;
+}
+.stage-loading--aside {
+  inset: auto 0 0;
+}
+.stage-loading--aside .stage-loading__card {
+  flex-direction: row;
+  gap: var(--wuik-space-3);
+  width: 100%;
+  padding: var(--wuik-space-2) var(--wuik-space-3);
+  border-width: var(--wuik-border-width) 0 0;
+  border-radius: 0;
+  box-shadow: none;
   font-size: var(--wuik-font-size-sm);
+  white-space: nowrap;
+}
+.stage-loading--aside wuik-progress {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+/* A stage no wider than a phone has room for the count and the bar, not for the sentence. */
+@container (max-width: 480px) {
+  .stage-loading--aside .stage-loading__text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.background-preview__unreadable {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--wuik-space-2) var(--wuik-space-3);
+  background: var(--wuik-color-surface);
+  border-left: var(--wuik-border-width-strong) solid var(--wuik-color-error);
+  border-radius: var(--wuik-radius-control);
+  font-size: var(--wuik-font-size-sm);
+  overflow-wrap: anywhere;
+}
+.background-preview__unreadable[hidden] {
+  display: none;
+}
+/* How the selected layer moves, under its row. */
+.layer-facts {
+  flex: 1 0 100%;
+  padding: var(--wuik-space-2) var(--wuik-space-3);
+  background: var(--wuik-color-surface);
+  border: var(--wuik-border-width) solid var(--wuik-color-border);
+  border-radius: var(--wuik-radius-card);
+  box-sizing: border-box;
+  font-size: var(--wuik-font-size-sm);
+}
+.layer-facts__list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--wuik-space-1) var(--wuik-space-3);
+  margin: 0;
+}
+.layer-facts__list dt {
   color: var(--wuik-color-text-muted);
+}
+.layer-facts__list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.layer-facts__heading {
+  margin: var(--wuik-space-3) 0 var(--wuik-space-1);
+  font-weight: var(--wuik-font-weight-medium);
+}
+.layer-facts__controllers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.layer-facts__controller {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wuik-space-1) var(--wuik-space-2);
+}
+.layer-facts__controller span {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The lines of the .def: room for a line of comment, which is as long as a page is wide. */
+.def-source__body {
+  width: min(46rem, calc(100vw - 2 * var(--wuik-space-7)));
+}
+.def-source__caption {
+  margin: 0 0 var(--wuik-space-2);
+  overflow-wrap: anywhere;
+}
+/*
+ * The match's marks over the stage. The stage's picture is the same in both
+ * themes and of any colour, so each line has a dark one under it.
+ */
+.match-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.match-marks svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.match-marks path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.match-marks__halo {
+  stroke: #000;
+  stroke-width: 5px;
+  stroke-opacity: 0.6;
+}
+.match-marks__line {
+  stroke: #fff;
+  stroke-width: 2px;
+}
+.match-marks__line--ground {
+  stroke: #ffd400;
+}
+.match-marks__line--wall {
+  stroke: #ff7a5c;
+}
+.match-marks__line--sight,
+.match-marks__halo--sight {
+  stroke-dasharray: 8 6;
+}
+.match-marks__line--fighter {
+  fill: rgb(255 255 255 / 35%);
+}
+.match-marks__label {
+  position: absolute;
+  padding: 0 var(--wuik-space-1);
+  background: rgb(0 0 0 / 65%);
+  color: #fff;
+  font-size: var(--wuik-font-size-xs);
+  white-space: nowrap;
+  transform: translate(0, -100%);
+}
+.match-marks__label--below {
+  transform: none;
+}
+.match-marks__label--middle {
+  transform: translate(-50%, -100%);
+}
+.match-marks__label--right {
+  transform: translate(-100%, -100%);
 }
 
 .background-preview__rows {
@@ -487,6 +677,7 @@ wuik-app-shell {
 }
 
 .characteristics-panel__camera-bounds dl,
+.characteristics-panel__ground dl,
 .characteristics-panel__stage-boundaries dl {
   display: flex;
   flex-wrap: wrap;
@@ -495,6 +686,7 @@ wuik-app-shell {
 }
 
 .characteristics-panel__camera-bounds h3,
+.characteristics-panel__ground h3,
 .characteristics-panel__stage-boundaries h3 {
   margin: 0 0 var(--wuik-space-2);
   font-size: var(--wuik-font-size-base);

@@ -232,3 +232,22 @@ export function buildDistanceControl(
     },
   };
 }
+
+/** The switch that shows where a match stands on the stage: the ground, the fighters, the bounds. */
+export function buildMarksSwitch(
+  onChange: (shown: boolean) => void,
+  localeRefreshers: Array<() => void>,
+): HTMLElement {
+  const control = document.createElement("wuik-switch");
+  control.className = "background-preview__marks";
+  const translate = (): void => {
+    control.setAttribute(
+      "label",
+      t("marks.switch", "Ground, fighters and bounds"),
+    );
+  };
+  translate();
+  localeRefreshers.push(translate);
+  control.addEventListener("wuik-change", () => onChange(control.checked));
+  return control;
+}

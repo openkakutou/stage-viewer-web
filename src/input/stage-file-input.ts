@@ -1,5 +1,5 @@
-import { loadStage as defaultLoadStage } from "../wasm/bridge.ts";
 import type { WasmBridgeOptions } from "../wasm/bridge.ts";
+import { loadStage as defaultLoadStage } from "../wasm/stage-module.ts";
 // Combines candidate detection (which gathered file is the stage's own
 // `.def`) with reading it and loading it through the WASM bridge, then
 // resolving the sprite sheet it references from the same already-gathered
@@ -77,6 +77,7 @@ export type StageFolderInputResult =
       defBytes: Uint8Array;
       sffFileName: string;
       sffRelativePath: string;
+      /** The preview hands these to the module's worker: empty once it is shown. */
       sffBytes: Uint8Array;
       /**
        * The stage's optional 3D model + `.hdr` environment lighting,

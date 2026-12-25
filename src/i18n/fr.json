@@ -23,6 +23,8 @@
     "errorShort": "Ce dossier n'a pas pu être chargé."
   },
   "characteristics": {
+    "groundHeading": "Sol",
+    "zoffset": "Ligne du sol (zoffset)",
     "unknown": "Inconnu",
     "author": "Auteur",
     "cameraBoundsHeading": "Limites de la caméra",
@@ -39,7 +41,6 @@
   "background": {
     "modeBadge3D": "Aperçu 3D",
     "noElements": "Aucun élément d'arrière-plan configuré.",
-    "decodingSprites": "Décodage des sprites…",
     "play": "Lecture",
     "pause": "Pause",
     "reset": "Recommencer",
@@ -54,6 +55,8 @@
     "step": "Pas",
     "hide": "Masquer",
     "show": "Afficher",
+    "seeSource": "Voir la source",
+    "seeSourceOf": "Voir la source de {{layer}}",
     "showAlone": "Montrer seul",
     "hideLayer": "Masquer {{layer}}",
     "showLayer": "Afficher {{layer}}",
@@ -64,7 +67,14 @@
     "distanceClose": "Proches",
     "distancePixels": "{{distance}} px",
     "distanceFar": "Éloignés",
-    "speedLabel": "Vitesse"
+    "speedLabel": "Vitesse",
+    "readingSheet": "Lecture de la feuille de sprites…",
+    "loadingPictures": "Chargement des images…",
+    "pictureCount": "{{done}} images sur {{total}}",
+    "unreadableSheet": "La feuille de sprites est illisible : {{error}}",
+    "unreadablePictures": "Images illisibles : {{pictures}}",
+    "unreadableMore": "et {{more}} de plus",
+    "statusUnreadable": "son image est illisible"
   },
   "model": {
     "loadingPreview": "Chargement de l'aperçu 3D…",
@@ -136,5 +146,31 @@
       "zoomIn": "Zoom avant (les combattants plus proches)",
       "zoomOut": "Zoom arrière (les combattants plus éloignés)"
     }
+  },
+  "defSource": {
+    "none": "Aucune ligne de {{file}} n'a été trouvée pour cet élément.",
+    "lines": "{{file}}, lignes {{first}} à {{last}}",
+    "headingLayer": "Source du calque {{name}}",
+    "headingSection": "Source de {{name}}",
+    "headingController": "Source du contrôleur"
+  },
+  "layerFacts": {
+    "no": "non",
+    "delta": "Suit la caméra (delta)",
+    "velocity": "Avance seul, par tick (velocity)",
+    "sinX": "Oscille de côté (sin.x)",
+    "sinY": "Oscille de haut en bas (sin.y)",
+    "swing": "{{radius}} de part et d'autre, tous les {{ticks}} ticks, à partir de {{phase}}°",
+    "id": "Identifiant pour les contrôleurs (id)",
+    "tick": "tick {{tick}}",
+    "noController": "Aucun contrôleur n'agit sur ce calque.",
+    "controllers": "Contrôleurs qui agissent sur ce calque ({{count}})"
+  },
+  "marks": {
+    "switch": "Sol, combattants et limites",
+    "ground": "Sol (zoffset {{value}})",
+    "description": "La ligne du sol, la place des deux combattants, et les limites des combattants et de la caméra",
+    "sight": "Fin de ce que montre la caméra",
+    "wall": "Limite des combattants ({{value}})"
   }
 }

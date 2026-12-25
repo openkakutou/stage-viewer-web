@@ -53,8 +53,8 @@ So every mode is exact; nothing is approximated, except:
 
 ## Cost
 
-The pixel variants (colour, black, grey; masked or not) are built once per decoded sprite and cached on its
-pixel buffer, so a frame is only `drawImage` calls: 1 for none and a full add, 2 for add with `dst < 1` or
+A sprite is drawn from its bitmap; its variants (black, grey, or opaque when it is not masked) are canvases made
+once per sprite, with the canvas's own operations except the grey one, which reads the pixels, so a frame is only `drawImage` calls: 1 for none and a full add, 2 for add with `dst < 1` or
 `sub` with `dst = 255` (invert, draw, invert = 3 fills/draws), up to 5 for subadd. Headless Chromium with
 software rendering (no GPU), Otherworldly Forest (60 layers, 20 blended, the most of the 58 stages of the
 `ikemen-quick-versus` collection): a redraw takes a median 27 ms at 1280x720 (game window) and 46 ms at

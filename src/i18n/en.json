@@ -23,6 +23,8 @@
     "errorShort": "This folder could not be loaded."
   },
   "characteristics": {
+    "groundHeading": "Ground",
+    "zoffset": "Ground line (zoffset)",
     "unknown": "Unknown",
     "author": "Author",
     "cameraBoundsHeading": "Camera Bounds",
@@ -39,7 +41,6 @@
   "background": {
     "modeBadge3D": "3D preview",
     "noElements": "No BG elements configured.",
-    "decodingSprites": "Decoding sprites…",
     "play": "Play",
     "pause": "Pause",
     "reset": "Reset",
@@ -54,6 +55,8 @@
     "step": "Step",
     "hide": "Hide",
     "show": "Show",
+    "seeSource": "See the source",
+    "seeSourceOf": "See the source of {{layer}}",
     "showAlone": "Show alone",
     "hideLayer": "Hide {{layer}}",
     "showLayer": "Show {{layer}}",
@@ -64,7 +67,14 @@
     "distanceClose": "Close",
     "distancePixels": "{{distance}} px",
     "distanceFar": "Far",
-    "speedLabel": "Speed"
+    "speedLabel": "Speed",
+    "readingSheet": "Reading the sprite sheet…",
+    "loadingPictures": "Loading the pictures…",
+    "pictureCount": "{{done}} of {{total}} pictures",
+    "unreadableSheet": "The sprite sheet cannot be read: {{error}}",
+    "unreadablePictures": "Pictures that cannot be read: {{pictures}}",
+    "unreadableMore": "and {{more}} more",
+    "statusUnreadable": "its picture cannot be read"
   },
   "model": {
     "loadingPreview": "Loading 3D preview…",
@@ -136,5 +146,31 @@
       "zoomIn": "Zoom in (the fighters closer)",
       "zoomOut": "Zoom out (the fighters farther)"
     }
+  },
+  "defSource": {
+    "none": "No line of {{file}} could be found for it.",
+    "lines": "{{file}}, lines {{first}} to {{last}}",
+    "headingLayer": "Source of the layer {{name}}",
+    "headingSection": "Source of {{name}}",
+    "headingController": "Source of the controller"
+  },
+  "layerFacts": {
+    "no": "no",
+    "delta": "Moves with the camera (delta)",
+    "velocity": "Moves by itself, a tick (velocity)",
+    "sinX": "Swings sideways (sin.x)",
+    "sinY": "Swings up and down (sin.y)",
+    "swing": "{{radius}} either way, every {{ticks}} ticks, from {{phase}}°",
+    "id": "Id for the controllers (id)",
+    "tick": "tick {{tick}}",
+    "noController": "No controller acts on this layer.",
+    "controllers": "Controllers that act on this layer ({{count}})"
+  },
+  "marks": {
+    "switch": "Ground, fighters and bounds",
+    "ground": "Ground (zoffset {{value}})",
+    "description": "The ground line, where the two fighters stand, and the bounds of the fighters and of the camera",
+    "sight": "End of what the camera shows",
+    "wall": "Fighters' bound ({{value}})"
   }
 }

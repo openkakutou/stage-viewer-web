@@ -7,6 +7,7 @@ import { renderLaunchScreen } from "./shell/launch-screen.ts";
 import { startTheme } from "./shell/theme.ts";
 import { renderWorkspaceShell } from "./shell/workspace-shell.ts";
 import { appVersion } from "./version.ts";
+import { prepareStageModule } from "./wasm/stage-module.ts";
 
 export interface RenderAppOptions {
   /** Forwarded to the file input's and the preview's WASM bridge calls; injectable for testing. */
@@ -39,6 +40,9 @@ async function mount(): Promise<void> {
   const app = document.querySelector<HTMLDivElement>("#app");
   if (app) {
     renderApp(app, appVersion);
+    // The module is ready by the time a folder is chosen; a failure is said
+    // then, by the load that needs it.
+    prepareStageModule().catch(() => {});
   }
 }
 

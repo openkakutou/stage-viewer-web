@@ -37,6 +37,7 @@
 // shortcut: for a paletted sprite the colour of index 0 is not in the pixels
 // the module gives (it comes as (0,0,0,0)), so it is black here and the
 // palette's own colour there; upgrade when the module also gives that colour.
+import type { SpriteImage } from "../wasm/sheet-decoder.ts";
 import type { BGPlacement } from "../wasm/types.ts";
 import type { DrawCommand } from "./background-composition.ts";
 
@@ -54,6 +55,14 @@ export function buildVariantPixels(
   variant: SpriteVariant,
   masked: boolean,
 ): Uint8ClampedArray<ArrayBuffer> {
+  if (variant === "color" && masked) {
+    // The sprite as it is: a view of its bytes, not a copy of millions of them.
+    return new Uint8ClampedArray(
+      pixels.buffer as ArrayBuffer,
+      pixels.byteOffset,
+      pixels.length,
+    );
+  }
   const out = new Uint8ClampedArray(pixels.length);
   for (let i = 0; i < pixels.length; i += 4) {
     const alpha = pixels[i + 3] as number;
@@ -83,40 +92,74 @@ export function buildVariantPixels(
 
 type CanvasFactory = () => HTMLCanvasElement;
 
-const variantCache = new WeakMap<Uint8Array, Map<string, HTMLCanvasElement>>();
+/** What a pass draws from: the sprite's own bitmap, or a canvas holding one variant of it. */
+export type SpriteSurface = HTMLCanvasElement | ImageBitmap;
 
-/** The sprite's variant as a canvas, built once per pixel buffer (a sprite is drawn every frame). */
-function variantCanvas(
+const variantCache = new WeakMap<SpriteImage, Map<string, HTMLCanvasElement>>();
+
+/**
+ * Draws a variant of a sprite's bitmap on `context` with the canvas's own
+ * operations, which read no pixel: only the grey one, which none can do, takes
+ * the pixels back.
+ */
+function drawBitmapVariant(
+  context: CanvasRenderingContext2D,
+  command: SpriteCommand,
+  bitmap: ImageBitmap,
+  variant: SpriteVariant,
+): void {
+  const { pixelWidth: width, pixelHeight: height, blend } = command;
+  context.fillStyle = "#000";
+  if (variant === "black") {
+    if (blend.masked) {
+      context.drawImage(bitmap, 0, 0);
+      context.globalCompositeOperation = "source-in";
+    }
+    context.fillRect(0, 0, width, height);
+    return;
+  }
+  // Over black, a colour is itself times its alpha, and opaque.
+  if (!blend.masked) context.fillRect(0, 0, width, height);
+  context.drawImage(bitmap, 0, 0);
+  if (variant === "color") return;
+  const { data } = context.getImageData(0, 0, width, height);
+  const gray = buildVariantPixels(
+    new Uint8Array(data.buffer),
+    "gray",
+    blend.masked,
+  );
+  context.putImageData(new ImageData(gray, width, height), 0, 0);
+}
+
+/** What a pass draws: the sprite's bitmap as it is, or the variant as a canvas, built once per sprite (a sprite is drawn every frame). */
+function variantSurface(
   command: SpriteCommand,
   variant: SpriteVariant,
   createCanvas: CanvasFactory,
-): HTMLCanvasElement | null {
-  const key = `${variant}:${command.blend.masked}`;
-  let variants = variantCache.get(command.pixels);
+): SpriteSurface | null {
+  const { image, blend, pixelWidth: width, pixelHeight: height } = command;
+  const isBitmap = !(image instanceof Uint8Array);
+  if (isBitmap && variant === "color" && blend.masked) return image;
+
+  const key = `${variant}:${blend.masked}`;
+  let variants = variantCache.get(image);
   if (!variants) {
     variants = new Map();
-    variantCache.set(command.pixels, variants);
+    variantCache.set(image, variants);
   }
   const cached = variants.get(key);
   if (cached) return cached;
 
-  const canvas = createCanvas();
-  canvas.width = command.pixelWidth;
-  canvas.height = command.pixelHeight;
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-  const bytes = buildVariantPixels(
-    command.pixels,
-    variant,
-    command.blend.masked,
-  );
-  context.putImageData(
-    new ImageData(bytes, command.pixelWidth, command.pixelHeight),
-    0,
-    0,
-  );
-  variants.set(key, canvas);
-  return canvas;
+  const made = newCanvas(width, height, createCanvas);
+  if (made === null) return null;
+  if (isBitmap) {
+    drawBitmapVariant(made.context, command, image, variant);
+  } else {
+    const bytes = buildVariantPixels(image, variant, blend.masked);
+    made.context.putImageData(new ImageData(bytes, width, height), 0, 0);
+  }
+  variants.set(key, made.canvas);
+  return made.canvas;
 }
 
 const defaultCreateCanvas: CanvasFactory = () =>
@@ -172,7 +215,7 @@ function touches(
  */
 export function paintCopy(
   ctx: CanvasRenderingContext2D,
-  image: HTMLCanvasElement,
+  image: SpriteSurface,
   sw: number,
   sh: number,
   quad: {
@@ -254,13 +297,13 @@ const MAX_BLOCK_PIXELS = 1 << 20;
 
 /** The sprite and the gap after it, at the sprite's own resolution, when the copies are not edge to edge. */
 const paddedTiles = new WeakMap<
-  HTMLCanvasElement,
+  SpriteSurface,
   { width: number; height: number; tile: HTMLCanvasElement | null }
 >();
 
 /** A block of pre-drawn copies that repeats exactly: what a pattern is made of when the scale or the origin is fractional. */
 const drawnBlocks = new WeakMap<
-  HTMLCanvasElement,
+  SpriteSurface,
   { key: string; block: HTMLCanvasElement | null }
 >();
 
@@ -295,13 +338,13 @@ function newCanvas(
  * sprite itself, or the sprite and its gap at the sprite's own resolution.
  */
 function spriteTile(
-  image: HTMLCanvasElement,
+  image: SpriteSurface,
   sw: number,
   sh: number,
   padWidth: number,
   padHeight: number,
   createCanvas: CanvasFactory,
-): HTMLCanvasElement | null {
+): SpriteSurface | null {
   if (padWidth === sw && padHeight === sh) return image;
   const cached = paddedTiles.get(image);
   if (
@@ -330,7 +373,7 @@ function spriteTile(
  * `y` are the origin of copy 0 relative to the block's corner.
  */
 function drawnBlock(
-  image: HTMLCanvasElement,
+  image: SpriteSurface,
   sw: number,
   sh: number,
   placement: BGPlacement,
@@ -393,7 +436,7 @@ function drawnBlock(
  */
 function paintTiledRectangle(
   ctx: CanvasRenderingContext2D,
-  image: HTMLCanvasElement,
+  image: SpriteSurface,
   sw: number,
   sh: number,
   placement: BGPlacement,
@@ -413,7 +456,7 @@ function paintTiledRectangle(
   if (stepX * width < 0 || stepY * height < 0) return false;
   const createCanvas = options.createCanvas ?? defaultCreateCanvas;
 
-  let source: HTMLCanvasElement | null;
+  let source: SpriteSurface | null;
   let transform: { a: number; d: number; e: number; f: number };
   const wholeScale = isWhole(width / sw) && isWhole(height / sh);
   if (wholeScale && isWhole(x) && isWhole(y)) {
@@ -487,7 +530,7 @@ function paintTiledRectangle(
 /** Paints every copy (tile) `placement` asks for, cut to its clip rectangle by the caller. */
 export function paintPlacement(
   ctx: CanvasRenderingContext2D,
-  image: HTMLCanvasElement,
+  image: SpriteSurface,
   sw: number,
   sh: number,
   placement: BGPlacement,
@@ -543,13 +586,13 @@ export function drawBlendedSprite(
     operation: GlobalCompositeOperation,
     alpha: number,
   ): void => {
-    const canvas = variantCanvas(command, variant, createCanvas);
-    if (!canvas) return;
+    const surface = variantSurface(command, variant, createCanvas);
+    if (!surface) return;
     ctx.globalCompositeOperation = operation;
     ctx.globalAlpha = alpha;
     paintPlacement(
       ctx,
-      canvas,
+      surface,
       command.pixelWidth,
       command.pixelHeight,
       placement,

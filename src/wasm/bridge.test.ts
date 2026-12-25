@@ -2,16 +2,18 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  closeSheet,
   closeStage,
   drawStage,
-  loadSpriteSheet,
   loadStage,
+  openSheet,
   openStage,
   resetWasmBridgeForTests,
-  resolveSpritePixels,
+  resolveSheetSprite,
   setStageSprites,
+  sheetSpritePNG,
 } from "./bridge.ts";
-import type { WasmBridgeOptions } from "./bridge.ts";
+import type { OpenedSheet, WasmBridgeOptions } from "./bridge.ts";
 
 // The real WASM assets (public/wasm/, gitignored) are fetched via
 // `npm run wasm:download -- <version>` before tests run in this
@@ -110,6 +112,10 @@ describe("loadStage", () => {
       // A parallax element reads spriteno, not actionno.
       noSprite: false,
       noAction: true,
+      // stage v0.37+: the sample names no mugenversion, so the layer floors the
+      // camera position as Ikemen GO does; v0.3x also reports a layer's video.
+      roundPos: true,
+      video: null,
       // Keys of stage v0.28: width and zoomdelta absent, no own motion.
       widthTop: 0,
       widthBottom: 0,
@@ -441,32 +447,34 @@ describe("a stage opened once and drawn by tick", () => {
   });
 });
 
-describe("loadSpriteSheet", () => {
-  it("returns typed sprite groups with each sprite's size and axis for a valid sheet", async () => {
-    const result = await loadSpriteSheet(sffBytes, testOptions);
+/** Opens a sheet that must open. */
+async function openedSheet(bytes: Uint8Array): Promise<OpenedSheet> {
+  const result = await openSheet(bytes, testOptions);
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("expected ok result");
-    expect(result.spriteGroups).toEqual([
+describe("openSheet", () => {
+  it("returns a handle and the sheet's sprites, each with its size, axis and storage format", async () => {
+    const result = await openedSheet(sffBytes);
+
+    expect(result.handle).toBeGreaterThan(0);
+    expect(result.sprites).toEqual([
       {
-        index: 0,
-        sprites: [
-          {
-            group: 0,
-            image: 0,
-            width: 57,
-            height: 103,
-            axisX: 25,
-            axisY: 99,
-            palette: 0,
-          },
-        ],
+        group: 0,
+        image: 0,
+        width: 57,
+        height: 103,
+        axisX: 25,
+        axisY: 99,
+        palette: 0,
+        format: 1,
       },
     ]);
   });
 
   it("returns a typed error instead of throwing when the bytes are malformed", async () => {
-    const result = await loadSpriteSheet(
+    const result = await openSheet(
       textBytes("this is not a valid .sff file"),
       testOptions,
     );
@@ -477,35 +485,45 @@ describe("loadSpriteSheet", () => {
   });
 });
 
-describe("resolveSpritePixels", () => {
-  it("decodes real pixel data for a valid sprite request", async () => {
-    const [result] = await resolveSpritePixels(
-      sffBytes,
-      [[0, 0]],
-      null,
-      testOptions,
-    );
+describe("sheetSpritePNG", () => {
+  it("gives a sprite the sheet stores as a PNG as a PNG file", async () => {
+    const { handle, sprites } = await openedSheet(fixture("v2-png.sff"));
 
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("expected ok result");
-    expect(result.width).toBe(57);
-    expect(result.height).toBe(103);
+    for (const { group, image } of sprites) {
+      const png = sheetSpritePNG(handle, group, image);
+      expect(Array.from(png?.slice(0, 4) ?? [])).toEqual([
+        0x89, 0x50, 0x4e, 0x47,
+      ]);
+    }
+    expect(sprites.map((sprite) => sprite.format)).toEqual([10, 11, 12]);
+  });
+
+  it("gives null for a sprite stored otherwise, or that the sheet lacks", async () => {
+    const { handle } = await openedSheet(sffBytes);
+
+    expect(sheetSpritePNG(handle, 0, 0)).toBeNull();
+    expect(sheetSpritePNG(handle, 9, 9)).toBeNull();
+  });
+});
+
+describe("resolveSheetSprite", () => {
+  it("decodes a sprite of an opened sheet", async () => {
+    const { handle } = await openedSheet(sffBytes);
+
+    const result = resolveSheetSprite(handle, 0, 0);
+
+    if (!result.ok) throw new Error(result.error);
+    expect([result.width, result.height]).toEqual([57, 103]);
     expect(result.pixels.length).toBe(57 * 103 * 4);
   });
 
-  it("reports a per-request error for a sprite absent from the sheet, without failing the whole batch", async () => {
-    const [missing, present] = await resolveSpritePixels(
-      sffBytes,
-      [
-        [9, 9],
-        [0, 0],
-      ],
-      null,
-      testOptions,
-    );
+  it("reports a sprite absent from the sheet, and a sheet that was closed", async () => {
+    const { handle } = await openedSheet(sffBytes);
+    expect(resolveSheetSprite(handle, 9, 9).ok).toBe(false);
 
-    expect(missing.ok).toBe(false);
-    expect(present.ok).toBe(true);
+    closeSheet(handle);
+
+    expect(resolveSheetSprite(handle, 0, 0).ok).toBe(false);
   });
 });
 
@@ -523,13 +541,17 @@ describe("a module export that answers null after an internal error", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("makes loadSpriteSheet return a typed error", async () => {
-    await loadStage(defBytes, testOptions);
-    makeExportReturnNothing("loadSpriteSheet");
+  it("makes openSheet and resolveSheetSprite return a typed error, and sheetSpritePNG no PNG", async () => {
+    const { handle } = await openedSheet(fixture("v2-png.sff"));
+    makeExportReturnNothing("openSheet");
+    makeExportReturnNothing("resolveSheetSprite");
+    makeExportReturnNothing("sheetSpritePNG");
 
-    const result = await loadSpriteSheet(sffBytes, testOptions);
+    const opened = await openSheet(sffBytes, testOptions);
 
-    expect(result.ok).toBe(false);
+    expect(opened.ok).toBe(false);
+    expect(resolveSheetSprite(handle, 5, 0).ok).toBe(false);
+    expect(sheetSpritePNG(handle, 5, 0)).toBeNull();
   });
 
   it("makes openStage, setStageSprites, drawStage and closeStage return a typed error", async () => {
@@ -553,22 +575,5 @@ describe("a module export that answers null after an internal error", () => {
       false,
       false,
     ]);
-  });
-
-  it("makes resolveSpritePixels return one typed error per request", async () => {
-    await loadStage(defBytes, testOptions);
-    makeExportReturnNothing("resolveSprites");
-
-    const results = await resolveSpritePixels(
-      sffBytes,
-      [
-        [0, 0],
-        [0, 1],
-      ],
-      null,
-      testOptions,
-    );
-
-    expect(results.map((r) => r.ok)).toEqual([false, false]);
   });
 });

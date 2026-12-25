@@ -16,6 +16,7 @@ import {
   type StageLoaded,
   renderStageFileInput,
 } from "../input/stage-file-input-view.ts";
+import { inLaterTask } from "../page-tasks.ts";
 import { appShortcutManager } from "../shortcuts/app-shortcut-manager.ts";
 import {
   handleAppShortcutKeydown,
@@ -27,7 +28,15 @@ import {
   renderBackgroundPreview,
 } from "../viewer/background-preview.ts";
 import { renderCharacteristicsPanel } from "../viewer/characteristics-panel.ts";
+import {
+  type DefSource,
+  type DefSourceRequest,
+  findControllerSource,
+  findDefSource,
+  layerSourceRequest,
+} from "../viewer/def-source.ts";
 import { renderFilesPanel } from "../viewer/files-panel.ts";
+import { createDefSourceDialog } from "./def-source-dialog.ts";
 import { APP_TITLE, SECTIONS, type SectionInfo } from "./sections.ts";
 import { createThemeSwitch } from "./theme.ts";
 
@@ -134,6 +143,7 @@ function stageDisplayName(loaded: StageLoaded): string {
 let currentUnsubscribeLocaleChange: (() => void) | undefined;
 let currentStopFollowingViewport: (() => void) | undefined;
 let currentStopShortcuts: (() => void) | undefined;
+let currentCancelFirstLoad: (() => void) | undefined;
 
 /** Renders the workspace shell into `root`, replacing its previous content. */
 export function renderWorkspaceShell(
@@ -148,6 +158,8 @@ export function renderWorkspaceShell(
   currentStopFollowingViewport = undefined;
   currentStopShortcuts?.();
   currentStopShortcuts = undefined;
+  currentCancelFirstLoad?.();
+  currentCancelFirstLoad = undefined;
   root.replaceChildren();
 
   const shell = document.createElement("wuik-app-shell");
@@ -328,6 +340,40 @@ export function renderWorkspaceShell(
     borrowedStage = undefined;
   }
 
+  // The lines of the .def a layer or a setting was read from, in a popup.
+  const sourceDialog = createDefSourceDialog();
+  shell.appendChild(sourceDialog.element);
+  function showSource(
+    heading: string,
+    find: (text: string) => DefSource | null,
+  ): void {
+    const text = new TextDecoder().decode(currentLoaded.defBytes);
+    sourceDialog.show(heading, currentLoaded.fileName, find(text));
+  }
+  function seeControllerSource(order: number): void {
+    showSource(
+      t("defSource.headingController", "Source of the controller"),
+      (text) => findControllerSource(text, order),
+    );
+  }
+  function seeSettingSource(request: DefSourceRequest): void {
+    showSource(
+      t("defSource.headingSection", "Source of {{name}}", {
+        name: `[${request.section}]`,
+      }),
+      (text) => findDefSource(text, request),
+    );
+  }
+  function seeLayerSource(index: number): void {
+    const elements = currentLoaded.stage.elements ?? [];
+    showSource(
+      t("defSource.headingLayer", "Source of the layer {{name}}", {
+        name: elements[index]?.name ?? "",
+      }),
+      (text) => findDefSource(text, layerSourceRequest(elements, index)),
+    );
+  }
+
   /** (Re)renders every section into its existing container for `next`. */
   function loadIntoSections(next: StageLoaded): void {
     returnStageToPreview();
@@ -343,13 +389,24 @@ export function renderWorkspaceShell(
         modelAssets: next.modelAssets,
         ...options.previewOptions,
         layersRoot: layersList,
+        onSeeSource: seeLayerSource,
+        onSeeController: seeControllerSource,
       },
     );
     if (tabs.selectedIndex === sections.indexOf(layers)) lendStageToLayers();
-    renderCharacteristicsPanel(details.container, next.stage);
-    renderFilesPanel(files.container, next);
+    // Two sections nobody sees yet.
+    inLaterTask(showDetailsAndFiles);
   }
-  loadIntoSections(loaded);
+  function showDetailsAndFiles(): void {
+    renderCharacteristicsPanel(
+      details.container,
+      currentLoaded.stage,
+      seeSettingSource,
+    );
+    renderFilesPanel(files.container, currentLoaded);
+  }
+  // In a task of its own: the frame of the workspace is drawn first.
+  currentCancelFirstLoad = inLaterTask(() => loadIntoSections(loaded));
 
   // The folder input is rendered fresh every time the dialog opens, so a
   // cancelled or failed previous attempt never leaks into the next one. A
@@ -383,7 +440,7 @@ export function renderWorkspaceShell(
   });
   focusSectionHeading(preview.panel);
 
-  currentUnsubscribeLocaleChange = onLocaleChange(() => {
+  const unsubscribeShellLocale = onLocaleChange(() => {
     localeSwitcher.setAttribute("label", t("app.languageLabel", "Language"));
     retranslateSections(tabs, sections);
     showOpenLabel();
@@ -395,7 +452,10 @@ export function renderWorkspaceShell(
       "shell.openDialog.heading",
       "Open another stage",
     );
-    renderCharacteristicsPanel(details.container, currentLoaded.stage);
-    renderFilesPanel(files.container, currentLoaded);
+    showDetailsAndFiles();
   });
+  currentUnsubscribeLocaleChange = () => {
+    unsubscribeShellLocale();
+    sourceDialog.destroy();
+  };
 }

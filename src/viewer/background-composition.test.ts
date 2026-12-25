@@ -12,6 +12,7 @@ import {
   advancePlayback,
   buildDrawPlan,
   collectSpriteRequests,
+  firstPictureFirst,
   placementBox,
   resolveLocalCoordSize,
   scalePlacement,
@@ -360,8 +361,8 @@ describe("placementBox", () => {
 });
 
 describe("buildDrawPlan", () => {
-  const pixelsByKey = new Map([
-    ["0,0", { pixels: new Uint8Array(40 * 20 * 4), width: 40, height: 20 }],
+  const decodedByKey = new Map([
+    ["0,0", { image: new Uint8Array(40 * 20 * 4), width: 40, height: 20 }],
   ]);
   const opaque = { mode: "none" as const, src: 255, dst: 0, masked: true };
 
@@ -384,7 +385,7 @@ describe("buildDrawPlan", () => {
         layer({ index: 0, placement: placement({ x: 1 }) }),
         layer({ index: 1, placement: placement({ x: 2 }) }),
       ],
-      pixelsByKey,
+      decodedByKey,
       1,
     );
 
@@ -396,7 +397,7 @@ describe("buildDrawPlan", () => {
   });
 
   it("scales the placement to the canvas: factor 4 turns 10,20 of 40x20 into 40,80 of 160x80", () => {
-    const [command] = buildDrawPlan([layer()], pixelsByKey, 4);
+    const [command] = buildDrawPlan([layer()], decodedByKey, 4);
 
     expect(command).toMatchObject({
       kind: "sprite",
@@ -414,11 +415,11 @@ describe("buildDrawPlan", () => {
     expect(
       buildDrawPlan(
         [layer({ placement: placement({ drawn: false }) })],
-        pixelsByKey,
+        decodedByKey,
         1,
       ),
     ).toEqual([]);
-    expect(buildDrawPlan([], pixelsByKey, 1)).toEqual([]);
+    expect(buildDrawPlan([], decodedByKey, 1)).toEqual([]);
   });
 
   it("makes a placeholder of the placed box when the module says the sprite is not in the sheet", () => {
@@ -429,7 +430,7 @@ describe("buildDrawPlan", () => {
           placement: placement({ x: 7, bottomX: 7 }),
         }),
       ],
-      pixelsByKey,
+      decodedByKey,
       1,
     );
 
@@ -446,7 +447,11 @@ describe("buildDrawPlan", () => {
   });
 
   it("makes a placeholder of the placed box when the sprite's pixels were not decoded", () => {
-    const plan = buildDrawPlan([layer({ group: 1, image: 2 })], pixelsByKey, 1);
+    const plan = buildDrawPlan(
+      [layer({ group: 1, image: 2 })],
+      decodedByKey,
+      1,
+    );
 
     expect(plan.map((c) => [c.kind, c.x])).toEqual([["placeholder", 10]]);
   });
@@ -455,7 +460,7 @@ describe("buildDrawPlan", () => {
     const add = { mode: "add" as const, src: 156, dst: 255, masked: true };
     const plan = buildDrawPlan(
       [layer({ index: 0 }), layer({ index: 1, blend: add })],
-      pixelsByKey,
+      decodedByKey,
       1,
     );
 
@@ -463,5 +468,90 @@ describe("buildDrawPlan", () => {
       opaque,
       add,
     ]);
+  });
+});
+
+describe("firstPictureFirst", () => {
+  const view = { width: 320, height: 240 };
+  function drawn(
+    image: number,
+    place: Partial<DrawnLayer["placement"]> = {},
+  ): DrawnLayer {
+    return {
+      index: image,
+      group: 0,
+      image,
+      placeholder: false,
+      blend: { mode: "none", src: 255, dst: 0, masked: true },
+      placement: {
+        drawn: true,
+        x: 0,
+        y: 0,
+        width: 40,
+        height: 20,
+        bottomX: 0,
+        bottomWidth: 40,
+        firstX: 0,
+        countX: 1,
+        stepX: 40,
+        bottomStepX: 40,
+        firstY: 0,
+        countY: 1,
+        stepY: 20,
+        clipX: 0,
+        clipY: 0,
+        clipW: 320,
+        clipH: 240,
+        ...place,
+      },
+    };
+  }
+
+  it("asks for what is in sight first, back to front, then for what is drawn out of sight, then for the rest", () => {
+    const requests: [number, number][] = [
+      [0, 1],
+      [0, 2],
+      [0, 3],
+      [0, 4],
+    ];
+    const offView = { x: 400, bottomX: 400 };
+
+    const order = firstPictureFirst(
+      requests,
+      [drawn(4), drawn(2, offView), drawn(3)],
+      view,
+    );
+
+    expect(order).toEqual([
+      [0, 4],
+      [0, 3],
+      [0, 2],
+      [0, 1],
+    ]);
+  });
+
+  it("counts a tiled layer as in sight wherever its first copy is", () => {
+    const tiled = { x: -90, bottomX: -90, countX: 10 };
+
+    const order = firstPictureFirst(
+      [
+        [0, 1],
+        [0, 2],
+      ],
+      [drawn(2, tiled)],
+      view,
+    );
+
+    expect(order[0]).toEqual([0, 2]);
+  });
+
+  it("asks once for a sprite two layers show, and never for one that was not requested", () => {
+    const order = firstPictureFirst(
+      [[0, 1]],
+      [drawn(1), drawn(1), drawn(9)],
+      view,
+    );
+
+    expect(order).toEqual([[0, 1]]);
   });
 });

@@ -20,7 +20,8 @@ flowchart LR
     input -.->|loaded stage + model assets| viewer
     viewer --> wasm
     viewer -.->|dynamic import, 3D stages only| three["three + loaders\n(npm, code-split)"]
-    wasm -.->|fetch + WebAssembly.instantiate| module["stage.wasm\n(public/wasm/, gitignored)"]
+    wasm -->|messages| worker["module-worker\n(src/wasm/, a Web Worker)"]
+    worker -.->|fetch + WebAssembly.instantiate| module["stage.wasm\n(public/wasm/, gitignored)"]
     scripts["scripts\n(download-wasm.mjs)"] -.->|fetches at dev-setup time| module
 
     style module stroke-dasharray: 5 5
@@ -61,7 +62,13 @@ flowchart LR
   `model-assets.ts` resolves a 3D model-based stage's referenced model/
   `.hdr` files the same way, but never blocks the overall load on failure
   — see "3D model-based stage preview" below.
-- **`wasm`** (`src/wasm/`) — the bridge to the `stage` WebAssembly module.
+- **`wasm`** (`src/wasm/`) — the way to the `stage` WebAssembly module, which
+  runs in one Web Worker so that nothing it does holds the page
+  (`.vibe/decisions/013`). `stage-module.ts` is what the other modules call: each
+  function is a message to `module-worker.ts`, which runs `bridge.ts`; with no
+  Worker (or a test's own module) it calls `bridge.ts` in place.
+  `sprite-source.ts` and `sheet-decoder.ts` give the sprites of a sheet, see
+  "From the folder to the picture" below.
   `bridge.ts` loads `wasm_exec.js` and instantiates `stage.wasm`
   client-side (both fetched from `public/wasm/`, gitignored — see
   "WebAssembly dependency" below), then exposes a typed `loadStage(...)`
@@ -102,10 +109,11 @@ flowchart LR
   the model/environment, builds the scene, and renders it into
   `web-ui-kit`'s `<wuik-viewport-3d>` — see "3D model-based stage preview"
   below. `background-preview.ts` mounts it as an extra layer, behind its
-  own canvas, when the loaded stage has one. Both `background-preview.ts`
-  and `model-preview.ts` show a `<wuik-spinner>` (backlog item 015)
-  alongside their own status text while their async decode/load is in
-  progress. The canvas of a 2D stage is always the game's 320 by 240 view
+  own canvas, when the loaded stage has one. `background-preview.ts` says on the
+  stage how many of its pictures have come (`stage-loading.ts`) and names
+  those that cannot be read (`unreadable-notice.ts`); `model-preview.ts` shows
+  a `<wuik-spinner>` (backlog item 015) with its own status text while its
+  model loads. The canvas of a 2D stage is always the game's 320 by 240 view
   (times as many canvas pixels per view pixel as the stage's localcoord asks,
   so 1280 by 720 art is drawn 4 times larger), and a `<wuik-radio-group>`
   toggle (backlog item 014, in a `<wuik-toolbar>` with Play/Pause) chooses the
@@ -212,12 +220,35 @@ The **timeline** under the stage (`timeline.ts` pure, `timeline-view.ts` for the
   Yankee: 62 pixels) and Otherworldly Forest (61 pixels), all sky or
   ceiling; the others have an empty band above what the camera can show.
 
-Sprite metadata (axis and size, and whether a reference is valid) and pixel
-data both come from the `stage` WASM module (`loadSpriteSheet` and
-`resolveSprites`, through `src/wasm/bridge.ts`). A single batched
-`resolveSprites` call decodes every distinct sprite reference in the
-composition at once, including every frame's sprite an `"anim"` element's
-animation might show.
+### From the folder to the picture
+
+What happens between the folder dropped and the picture, and in which thread:
+
+```mermaid
+sequenceDiagram
+    participant P as page
+    participant W as worker (stage module)
+    participant B as browser's PNG decoder
+    P->>W: .def (loadStage)
+    W-->>P: stage
+    P->>P: workspace, layer list, "Reading the sprite sheet…"
+    P->>W: sprite sheet (transferred)
+    W-->>P: list of its sprites
+    P->>W: openStage, drawStage(tick 0)
+    W-->>P: the layers to draw
+    P->>W: the sprites, those in sight first
+    loop each sprite, four at a time
+        W->>B: stored PNG (formats 10 to 12)
+        B-->>W: ImageBitmap
+        W-->>P: ImageBitmap (transferred)
+        P->>P: draw, "5 of 13 pictures"
+    end
+```
+
+A sprite stored as PCX, RLE8, RLE5 or LZ5 is decoded by the module, then made an
+`ImageBitmap` as well. The list tells which references are valid; a sprite that
+cannot be read is named under the stage and on its layer's row. Decision
+`.vibe/decisions/013` has the reasons and the pixel check.
 
 The canvas is the view, 320 by 240, times `canvasFactor(localCoordWidth)`
 canvas pixels per view pixel, so art made for 640 or 1280 pixels across is not
@@ -228,9 +259,20 @@ by more than half a pixel from one band to the next, so that no step shows;
 copies and bands outside the canvas or the clip window are not painted), a
 tiled rectangle layer as one fill of a repeated pattern (the sprite, or a block
 of copies drawn one by one when the scale or origin is fractional, with the same
-pixels as drawing every copy), cut to the clip rectangle, with the layer's blend. A `.def` whose
+pixels as drawing every copy), cut to the clip rectangle, with the layer's blend. A sprite is painted from its bitmap as it is; only a blend that needs another
+form of it (black, opaque, grey) makes a canvas of it, once. A `.def` whose
 `[StageInfo]` omits `localcoord` gets Ikemen GO's `320x240`
 (`resolveLocalCoordSize`, backlog item 016) before the factor is chosen.
+
+The marks of a match ("Ground, fighters and bounds", `match-marks.ts` pure,
+`match-marks-view.ts` for the drawing) are laid over the canvas: the ground
+line, two stand-ins where the fighters are (their start places, or the distance
+slider's), the fighters' bounds and the frame of all the camera can show, placed
+as Ikemen GO places a fighter for the same camera.
+
+A layer's row, once selected, shows how the layer moves (`layer-facts.ts`): its
+`delta`, `velocity`, `sin.x`, `sin.y` and `id`, and the background controllers
+that act on it, each with its lines of the `.def` (`def-source.ts`).
 
 ## Animated BG playback
 

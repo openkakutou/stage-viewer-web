@@ -206,73 +206,89 @@ const cases: Case[] = [
   },
 ];
 
-for (const c of cases) {
-  test(`pixel: ${c.name}`, async ({ page }) => {
-    await page.setContent("<canvas id=c width=1 height=1></canvas>");
-    await page.addScriptTag({ type: "module", content: moduleCode });
-    await page.waitForFunction(() => "blendDraw" in window);
+// The sprite worker gives bitmaps, a browser that cannot make them the module's
+// pixels: both are drawn alike.
+const forms = ["pixels", "bitmap"] as const;
 
-    const pixel = await page.evaluate((input) => {
-      const canvas = document.getElementById("c") as HTMLCanvasElement;
-      const ctx = canvas.getContext("2d", {
-        willReadFrequently: true,
-      }) as CanvasRenderingContext2D;
-      ctx.fillStyle = "rgb(200,100,50)";
-      ctx.fillRect(0, 0, 1, 1);
-      const draw = (
-        window as unknown as {
-          blendDraw: { drawBlendedSprite: (...args: unknown[]) => void };
-        }
-      ).blendDraw.drawBlendedSprite;
-      draw(ctx, {
-        kind: "sprite",
-        factor: 1,
-        elementIndex: 0,
-        x: 0,
-        y: 0,
-        width: 1,
-        height: 1,
-        placement: {
-          drawn: true,
-          x: 0,
-          y: 0,
-          width: 1,
-          height: 1,
-          bottomX: 0,
-          bottomWidth: 1,
-          firstX: 0,
-          countX: 1,
-          stepX: 1,
-          bottomStepX: 1,
-          firstY: 0,
-          countY: 1,
-          stepY: 1,
-          clipX: 0,
-          clipY: 0,
-          clipW: 1,
-          clipH: 1,
-        },
-        pixelWidth: 1,
-        pixelHeight: 1,
-        pixels: new Uint8Array(input.sprite),
-        blend: {
-          mode: input.mode,
-          src: input.src,
-          dst: input.dst,
-          masked: input.masked,
-        },
-      });
-      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
-    }, c);
+for (const form of forms) {
+  for (const c of cases) {
+    test(`${form}: ${c.name}`, async ({ page }) => {
+      await page.setContent("<canvas id=c width=1 height=1></canvas>");
+      await page.addScriptTag({ type: "module", content: moduleCode });
+      await page.waitForFunction(() => "blendDraw" in window);
 
-    expect(pixel[3]).toBe(255);
-    for (let i = 0; i < 3; i++) {
-      // Canvas stores premultiplied 8-bit colour: one level of rounding per pass.
-      expect(
-        Math.abs((pixel[i] as number) - (c.expected[i] as number)),
-      ).toBeLessThanOrEqual(1);
-    }
-  });
+      const pixel = await page.evaluate(
+        async (input) => {
+          const canvas = document.getElementById("c") as HTMLCanvasElement;
+          const ctx = canvas.getContext("2d", {
+            willReadFrequently: true,
+          }) as CanvasRenderingContext2D;
+          ctx.fillStyle = "rgb(200,100,50)";
+          ctx.fillRect(0, 0, 1, 1);
+          const draw = (
+            window as unknown as {
+              blendDraw: { drawBlendedSprite: (...args: unknown[]) => void };
+            }
+          ).blendDraw.drawBlendedSprite;
+          let image: Uint8Array | ImageBitmap = new Uint8Array(input.sprite);
+          if (input.form === "bitmap") {
+            image = await createImageBitmap(
+              new ImageData(new Uint8ClampedArray(input.sprite), 1, 1),
+              { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" },
+            );
+          }
+          draw(ctx, {
+            kind: "sprite",
+            factor: 1,
+            elementIndex: 0,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            placement: {
+              drawn: true,
+              x: 0,
+              y: 0,
+              width: 1,
+              height: 1,
+              bottomX: 0,
+              bottomWidth: 1,
+              firstX: 0,
+              countX: 1,
+              stepX: 1,
+              bottomStepX: 1,
+              firstY: 0,
+              countY: 1,
+              stepY: 1,
+              clipX: 0,
+              clipY: 0,
+              clipW: 1,
+              clipH: 1,
+            },
+            pixelWidth: 1,
+            pixelHeight: 1,
+            image,
+            blend: {
+              mode: input.mode,
+              src: input.src,
+              dst: input.dst,
+              masked: input.masked,
+            },
+          });
+          return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+        },
+        { ...c, form },
+      );
+
+      expect(pixel[3]).toBe(255);
+      for (let i = 0; i < 3; i++) {
+        // Canvas stores premultiplied 8-bit colour: one level of rounding per pass.
+        expect(
+          Math.abs((pixel[i] as number) - (c.expected[i] as number)),
+        ).toBeLessThanOrEqual(1);
+      }
+    });
+  }
 }
 
 // Where the sprite lands (backlog item 024): the module's placement, in canvas
@@ -415,7 +431,7 @@ for (const c of placeCases) {
           placement: input.placement,
           pixelWidth: 2,
           pixelHeight: 2,
-          pixels: new Uint8Array([
+          image: new Uint8Array([
             255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
           ]),
           blend: { mode: "none", src: 255, dst: 0, masked: true },

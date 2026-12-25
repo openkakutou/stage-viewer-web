@@ -112,6 +112,8 @@ export interface BGdef {
   tension?: number;
   verticalFollow?: number | null;
   boundHighZoomDelta?: number | null;
+  /** True when the stage's layers floor the camera position (stage v0.37+). */
+  roundPos?: boolean;
 }
 
 /** One displayed frame within a `BGAnimation`: which sprite to show and how long (in ticks) to hold it. */
@@ -160,12 +162,29 @@ export interface BGElement {
   noSprite?: boolean;
   /** True when the `.def` gave no `actionno` this element's type reads (stage v0.21+). */
   noAction?: boolean;
+  /** The layer's own movement a tick, `velocity` (stage v0.28+). */
+  velocityX?: number;
+  velocityY?: number;
+  /** `sin.x` and `sin.y`; `null` when absent (stage v0.28+). */
+  sinX?: BGSine | null;
+  sinY?: BGSine | null;
   /** `trans` as written; `null` when absent (stage v0.26+). Use `resolveBGBlends` for the factors in effect. */
   trans?: string | null;
   /** `alpha` as written; `null` when absent (stage v0.26+). */
   alpha?: [number, number] | null;
   /** `mask` as written; `null` when absent (stage v0.26+). */
   mask?: number | null;
+  /** True when the layer floors the camera position, as Ikemen GO does for a stage of an old MUGEN version (stage v0.37+). */
+  roundPos?: boolean;
+  /** The layer's `[BG x]` video, `null` when it has none (not drawn by this viewer). */
+  video?: unknown;
+}
+
+/** A layer's to-and-fro: `radius` stage units either way, once every `loopTime` ticks, from `phase` degrees. */
+export interface BGSine {
+  radius: number;
+  loopTime: number;
+  phase: number;
 }
 
 /**
@@ -187,6 +206,8 @@ export interface BGCtrl {
   /** `ctrlID` list; `null` when absent or empty (the group's own list then applies). */
   ctrlIds: number[] | null;
   time: number;
+  /** Every other key, as written, in the order of the file (stage v0.14+). */
+  params?: { key: string; value: string }[] | null;
 }
 
 /** One `[BGCtrlDef <name>]` group and the `[BGCtrl <n>]` blocks following it. */
@@ -285,6 +306,8 @@ export interface StageData {
   model: Model;
   scaling: Scaling;
   playerStartZ: PlayerStartZ;
+  /** Where each player starts a round (`[PlayerInfo]` `p1startx`...), Ikemen GO's defaults applied, in stage units (stage v0.36+). */
+  playerStarts?: { players: { x: number }[] };
 }
 
 /**
@@ -308,8 +331,7 @@ export interface Sprite {
   palette: number;
 }
 
-/** All sprites sharing the same group index, as `sff` groups them. */
-export interface SpriteGroup {
-  index: number;
-  sprites: Sprite[];
+/** One sprite as `openSheet` lists it: its metadata and how its pixels are stored (`1` for a version 1 sheet, else the version 2 format code: 2 RLE8, 3 RLE5, 4 LZ5, 10 to 12 PNG). */
+export interface SheetSprite extends Sprite {
+  format: number;
 }

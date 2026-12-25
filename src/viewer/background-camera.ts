@@ -49,6 +49,20 @@ function zoomOffset(
 }
 
 /**
+ * Where the fighters' ground is on the view, before the camera's height is
+ * taken off (Ikemen GO's `GroundLevel`, camera.go:336).
+ */
+export function groundLevel(stage: StageData, zoom: number): number {
+  const { bgDef } = stage;
+  const localWidth = bgDef.localCoordWidth > 0 ? bgDef.localCoordWidth : 320;
+  const localScale = GAME_VIEW.width / localWidth;
+  const ground = (bgDef.resolvedZOffset ?? bgDef.zOffset) * localScale;
+  const correction = aspectCorrection(bgDef, localScale);
+  const anchorBottom = bgDef.zoomAnchorBottom ?? bgDef.autoZoom ?? false;
+  return zoom * ground + zoomOffset(zoom, ground, correction, anchorBottom);
+}
+
+/**
  * The overview's camera: one that shows everything the game's camera can
  * reach, from its ground up. Horizontally it is centred on the middle of the
  * bounds (`boundleft`/`boundright`, relative to `startx`) and zoomed out until
