@@ -72,19 +72,59 @@ export interface GltfTextureTransform {
   scale?: [number, number];
 }
 
+const IDENTITY_MATRIX = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+function isNear(a: number, b: number): boolean {
+  return Math.abs(a - b) < 1e-4;
+}
+
 /**
- * KHR_texture_transform as Ikemen GO applies it, row-major 3x3: the rotation
- * turns the other way than the glTF text says (u' = c*sx*u + s*sy*v + ox,
- * v' = -s*sx*u + c*sy*v + oy).
+ * A quarter turn with the T axis mirrored and no offset: (u, v) becomes
+ * (-v, -u). The four Capcom vs SNK 2 stages carry it on every material.
  */
-export function ikemenTextureMatrix(
+function onlySwapsAxes(
+  offset: [number, number],
+  rotation: number,
+  scale: [number, number],
+): boolean {
+  return (
+    isNear(rotation, Math.PI / 2) &&
+    isNear(scale[0], 1) &&
+    isNear(scale[1], -1) &&
+    isNear(offset[0], 0) &&
+    isNear(offset[1], 0)
+  );
+}
+
+/**
+ * KHR_texture_transform of a stage's model, row-major 3x3: Ikemen GO's
+ * arithmetic (u' = c*sx*u + s*sy*v + ox, v' = -s*sx*u + c*sy*v + oy), except
+ * for a transform that only swaps the axes, which gives the identity: Ikemen GO
+ * did not read it until January 2025 and drew the stages that have it clean,
+ * and smears them since (the game's decision 204).
+ */
+export function stageTextureMatrix(
   transform: GltfTextureTransform | undefined,
 ): number[] {
-  const [ox, oy] = transform?.offset ?? [0, 0];
-  const [sx, sy] = transform?.scale ?? [1, 1];
-  const c = Math.cos(transform?.rotation ?? 0);
-  const s = Math.sin(transform?.rotation ?? 0);
-  return [c * sx, s * sy, ox, -s * sx, c * sy, oy, 0, 0, 1];
+  const offset = transform?.offset ?? [0, 0];
+  const scale = transform?.scale ?? [1, 1];
+  const rotation = transform?.rotation ?? 0;
+  if (onlySwapsAxes(offset, rotation, scale)) {
+    return [...IDENTITY_MATRIX];
+  }
+  const c = Math.cos(rotation);
+  const s = Math.sin(rotation);
+  return [
+    c * scale[0],
+    s * scale[1],
+    offset[0],
+    -s * scale[0],
+    c * scale[1],
+    offset[1],
+    0,
+    0,
+    1,
+  ];
 }
 
 export interface MaterialState {

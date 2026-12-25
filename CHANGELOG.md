@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-25
+
+### Changed
+
+- The four Capcom vs SNK 2 stages are drawn clean, not smeared as Ikemen GO draws them since January 2025: a texture transform that is a quarter turn with the T axis mirrored and no offset is left out, every other transform applies as before. A deliberate exception to Ikemen GO, as in the game (its decision 204; decision 014 here).
+
 ## [0.22.0] - 2026-12-25
 
 ### Added
@@ -240,7 +246,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.19.0...v0.20.0

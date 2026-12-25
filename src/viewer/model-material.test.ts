@@ -4,9 +4,9 @@ import {
   drawOrder,
   extraFlag,
   ikemenSampling,
-  ikemenTextureMatrix,
   materialState,
   nodeBlend,
+  stageTextureMatrix,
 } from "./model-material.ts";
 
 describe("ikemenSampling", () => {
@@ -40,16 +40,16 @@ describe("ikemenSampling", () => {
   });
 });
 
-describe("ikemenTextureMatrix", () => {
+describe("stageTextureMatrix", () => {
   it("is the identity without a transform", () => {
     const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    ikemenTextureMatrix(undefined).forEach((value, i) =>
+    stageTextureMatrix(undefined).forEach((value, i) =>
       expect(value).toBeCloseTo(identity[i] ?? 0, 9),
     );
   });
 
   it("turns a quarter turn the other way than the glTF text: (1,0) goes to (0.5, -1.75)", () => {
-    const m = ikemenTextureMatrix({
+    const m = stageTextureMatrix({
       offset: [0.5, 0.25],
       rotation: Math.PI / 2,
       scale: [2, 3],
@@ -58,6 +58,53 @@ describe("ikemenTextureMatrix", () => {
     const v = m[3] * 1 + m[4] * 0 + m[5];
     expect(u).toBeCloseTo(0.5, 6);
     expect(v).toBeCloseTo(-1.75, 6);
+  });
+
+  it("leaves the coordinates alone for a quarter turn with the T axis mirrored and no offset, the cvs2 stages' transform (decision 204 of the game)", () => {
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    stageTextureMatrix({
+      offset: [0, 0],
+      rotation: Math.PI / 2,
+      scale: [1, -1],
+    }).forEach((value, i) => expect(value).toBeCloseTo(identity[i] ?? 0, 9));
+    stageTextureMatrix({
+      offset: [0.00009, -0.00009],
+      rotation: 1.5707,
+      scale: [1.00009, -0.99991],
+    }).forEach((value, i) => expect(value).toBeCloseTo(identity[i] ?? 0, 9));
+  });
+
+  it("applies every other transform, each number just outside 1e-4 included", () => {
+    const turned = [
+      { offset: [0.0002, 0], rotation: Math.PI / 2, scale: [1, -1] },
+      { offset: [0, 0], rotation: Math.PI / 2 + 0.0002, scale: [1, -1] },
+      { offset: [0, 0], rotation: Math.PI / 2, scale: [1.0002, -1] },
+      { offset: [0, 0], rotation: Math.PI / 2, scale: [1, -0.9998] },
+      { offset: [0, 0], rotation: Math.PI / 2, scale: [1, 1] },
+      { offset: [0, 0], rotation: 0, scale: [1, -1] },
+      { offset: [0, 0.0002], rotation: Math.PI / 2, scale: [1, -1] },
+    ] as const;
+    for (const t of turned) {
+      const m = stageTextureMatrix({
+        offset: [...t.offset],
+        rotation: t.rotation,
+        scale: [...t.scale],
+      });
+      const c = Math.cos(t.rotation);
+      const s = Math.sin(t.rotation);
+      const expected = [
+        c * t.scale[0],
+        s * t.scale[1],
+        t.offset[0],
+        -s * t.scale[0],
+        c * t.scale[1],
+        t.offset[1],
+        0,
+        0,
+        1,
+      ];
+      m.forEach((value, i) => expect(value).toBeCloseTo(expected[i] ?? 0, 9));
+    }
   });
 });
 
