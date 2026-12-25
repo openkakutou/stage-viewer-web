@@ -39,8 +39,8 @@ What the real program showed, against what the viewer derives:
 - The animation of cvs2london: Step N is the game's tick N. At tick 600 the picture error is 1.78 at +0 steps and 6.55 and 7.85 at -4 and +4 (a bus crossing the view moves about 1 px a tick). Pictures at tick 60, 200 (with the "FIGHT!" banner masked), 480, 600 and 1000 agree to 0.2 px.
 - The game's first frame (tick 1) is black (a fade in); tick 20 is the first usable picture.
 
-**Not verified against the real program** (no stage of the collection writes them, and the scripted fighters do not reach them): `boundhighzoomdelta` and the top of the camera's range (the fighters never jump high enough to push the camera against `boundhigh`); an `autozoom` stage's sideways range (the edited Training's fighters hit the stage walls first); the camera's motion between steady states.
+**Not verified against the real program** (no stage of the collection writes them, and the scripted fighters do not reach them): `boundhighzoomdelta` (the top of the camera's range has been since, see `docs/testing.md`); an `autozoom` stage's sideways range (the edited Training's fighters hit the stage walls first); the camera's motion between steady states.
 
 **Consequences.**
-- `shortcut` in `match-zoom.ts`: the steady state only. The round start's distance (140) is the default `kfm` match's, not read from the stage.
+- `shortcut` in `match-zoom.ts`: the steady state only. The round start's distance is the stage's own (`p1startx`, `p2startx`) and the camera opens where the game's settles since backlog item 033.
 - The camera's sideways range now depends on the zoom, so a 2D stage that zooms can reach 160 units (view pixels) beyond its `boundleft`/`boundright` at its highest zoom when it does not autozoom, as the game's `XBound` allows.

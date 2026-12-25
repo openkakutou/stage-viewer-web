@@ -117,6 +117,85 @@ describe("renderWorkspaceShell, the source of a setting", () => {
   });
 });
 
+describe("renderWorkspaceShell, the controllers of the stage", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("names in Details the controller that acts on no layer, with its lines of the .def", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const withController = {
+      ...loaded("Room", "room.def"),
+      defBytes: new TextEncoder().encode(
+        "[BGCtrlDef lost]\nctrlid = 9\n\n[BGCtrl hide]\ntype = visible\ntime = 60\n",
+      ),
+    };
+    withController.stage.bgCtrlDefs = [
+      {
+        name: "lost",
+        ctrlIds: [9],
+        loopTime: 0,
+        controllers: [{ type: "visible", ctrlIds: null, time: 60 }],
+      },
+    ];
+    await renderShell(root, "1.2.3", withController);
+
+    const lost = root.querySelector(".stage-controllers__lost-list");
+    expect(lost?.textContent).toContain("id 9, no such layer");
+    lost?.querySelector<HTMLElement>("wuik-button")?.click();
+
+    expect(
+      root
+        .querySelector(".def-source wuik-code-field")
+        ?.getAttribute("first-line"),
+    ).toBe("4");
+  });
+});
+
+describe("renderWorkspaceShell, the ground's source", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("is one click away from the marks of the Preview", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const withModel: StageLoaded = {
+      ...loaded("Room", "room.def"),
+      defBytes: new TextEncoder().encode("[StageInfo]\nzoffset = 200\n"),
+      modelAssets: {
+        status: "success",
+        modelBytes: new Uint8Array([1]),
+        modelFileName: "m.glb",
+        environmentBytes: null,
+        environmentFileName: null,
+      },
+    };
+    await renderShell(root, "1.2.3", withModel, {
+      previewOptions: { renderModelPreview: vi.fn() },
+    });
+    expect(root.querySelector(".background-preview__marks-sources")).toBeNull();
+    const marks = root.querySelector(
+      "wuik-switch.background-preview__marks",
+    ) as HTMLElement & { checked: boolean };
+    marks.checked = true;
+    marks.dispatchEvent(new CustomEvent("wuik-change"));
+
+    root
+      .querySelector<HTMLElement>(
+        ".background-preview__marks-sources wuik-button",
+      )
+      ?.click();
+
+    expect(
+      root
+        .querySelector(".def-source wuik-code-field")
+        ?.getAttribute("marked-line"),
+    ).toBe("2");
+  });
+});
+
 describe("renderWorkspaceShell", () => {
   beforeEach(() => {
     vi.stubGlobal("matchMedia", undefined);
@@ -635,12 +714,19 @@ describe("renderWorkspaceShell", () => {
       ).not.toBeNull();
     });
 
-    it("moves the stage next to the list when Layers is chosen, so choosing a layer outlines it in sight, and back when Preview is", async () => {
+    it("moves the stage next to the list when Layers is chosen, with what plays it, and back when Preview is", async () => {
       const root = await mountShell();
       const area = areaIn(root, ".workspace-shell__section-content--preview");
 
       tab(root, 1).click();
       expect(areaIn(root, ".layers-layout__stage")).toBe(area);
+      for (const part of ["__timeline", "__controls"]) {
+        expect(
+          root.querySelector(
+            `.layers-layout__stage .background-preview${part}`,
+          ),
+        ).not.toBeNull();
+      }
       expect(
         areaIn(root, ".workspace-shell__section-content--preview"),
       ).toBeNull();
@@ -652,7 +738,7 @@ describe("renderWorkspaceShell", () => {
       expect(areaIn(root, ".layers-layout__stage")).toBeNull();
     });
 
-    it("puts it back where it was in the Preview, before the timeline and the controls", async () => {
+    it("puts it back in the Preview as it was", async () => {
       const root = await mountShell();
       const panel = root.querySelector(".background-preview") as HTMLElement;
       const before = [...panel.children].map((child) => child.className);

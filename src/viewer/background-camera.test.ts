@@ -228,12 +228,12 @@ describe("overviewCamera", () => {
     expect(camera.y).toBeCloseTo(160 / 13, 10);
   });
 
-  it("starts from startx, which the bounds are not relative to", () => {
+  it("is centred on the bounds as written, wherever startx is", () => {
     const camera = overviewCamera(
       stageWith({ cameraStartX: 40, resolvedZOffset: 200 }),
       0,
     );
-    expect(camera.x).toBe(60);
+    expect(camera.x).toBe(100);
   });
 
   it("falls back to a zoomout of 1 when it is 0 or above 1", () => {

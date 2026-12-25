@@ -36,6 +36,7 @@ import {
   layerSourceRequest,
 } from "../viewer/def-source.ts";
 import { renderFilesPanel } from "../viewer/files-panel.ts";
+import { buildStageControllers } from "../viewer/stage-controllers.ts";
 import { createDefSourceDialog } from "./def-source-dialog.ts";
 import { APP_TITLE, SECTIONS, type SectionInfo } from "./sections.ts";
 import { createThemeSwitch } from "./theme.ts";
@@ -319,24 +320,24 @@ export function renderWorkspaceShell(
   window.addEventListener("keydown", onKeydown);
   currentStopShortcuts = () => window.removeEventListener("keydown", onKeydown);
 
-  /** Where the stage's area sat in the Preview (a marker) while it is beside the Layers list. */
-  let borrowedStage: { area: HTMLElement; home: Comment } | undefined;
+  /** Where the stage and what plays it sat in the Preview (a marker) while they are beside the Layers list. */
+  let borrowedStage: { panel: HTMLElement; home: Comment } | undefined;
 
   function lendStageToLayers(): void {
     if (borrowedStage !== undefined) return;
-    const area = preview.container.querySelector<HTMLElement>(
-      ".background-preview__area",
+    const panel = preview.container.querySelector<HTMLElement>(
+      ".background-preview",
     );
-    if (area === null) return;
+    if (panel === null) return;
     const home = document.createComment("stage");
-    area.replaceWith(home);
-    layersStage.appendChild(area);
-    borrowedStage = { area, home };
+    panel.replaceWith(home);
+    layersStage.appendChild(panel);
+    borrowedStage = { panel, home };
   }
 
   function returnStageToPreview(): void {
     if (borrowedStage === undefined) return;
-    borrowedStage.home.replaceWith(borrowedStage.area);
+    borrowedStage.home.replaceWith(borrowedStage.panel);
     borrowedStage = undefined;
   }
 
@@ -391,6 +392,8 @@ export function renderWorkspaceShell(
         layersRoot: layersList,
         onSeeSource: seeLayerSource,
         onSeeController: seeControllerSource,
+        onSeeSetting: seeSettingSource,
+        onShowInLayers: () => tabs.select(sections.indexOf(layers)),
       },
     );
     if (tabs.selectedIndex === sections.indexOf(layers)) lendStageToLayers();
@@ -402,6 +405,13 @@ export function renderWorkspaceShell(
       details.container,
       currentLoaded.stage,
       seeSettingSource,
+    );
+    details.container.appendChild(
+      buildStageControllers({
+        layers: currentLoaded.stage.elements ?? [],
+        groups: currentLoaded.stage.bgCtrlDefs,
+        onSeeController: seeControllerSource,
+      }),
     );
     renderFilesPanel(files.container, currentLoaded);
   }

@@ -196,8 +196,9 @@ The **timeline** under the stage (`timeline.ts` pure, `timeline-view.ts` for the
 `background-camera.ts` chooses the camera, in the module's units (`Pos[0]`,
 `Pos[1]` with the height already times the zoom, and the zoom):
 
-- the **game window**: the camera at the start of a round, at the origin (the
-  module's positions are relative to `startx`/`starty`) at the zoom the camera holds of the two fighters 140 view pixels apart (`match-zoom.ts`, `roundStartZoom`; `startzoom` plays no part, checked against the game);
+- the **game window**: the camera at the start of a round (`round-start.ts`), at the
+  zoom it holds of the two fighters at the stage's own start places
+  (`match-zoom.ts`, `roundStartZoom`; `startzoom` plays no part in the zoom, checked against the game);
 - the **overview**: a camera that shows everything the game's camera can
   reach, from its ground up. It is centred on the middle of the camera bounds
   and zoomed out until the bounds plus one view at the widest zoom out
@@ -264,6 +265,13 @@ form of it (black, opaque, grey) makes a canvas of it, once. A `.def` whose
 `[StageInfo]` omits `localcoord` gets Ikemen GO's `320x240`
 (`resolveLocalCoordSize`, backlog item 016) before the factor is chosen.
 
+Where the preview opens is `round-start.ts`: the place Ikemen GO's camera settles
+at with the two fighters standing at theirs (`startx`, then the tension; the
+floor tension or `tensionhigh`/`tensionlow`, held to `boundhigh` and `boundlow`).
+The camera's positions are from the stage's own origin, as the game's `Pos`.
+`camera-sight.ts` is how far to each side a match ever shows: the camera's bounds,
+or the fighters' bounds and the tension when those come first.
+
 The marks of a match ("Ground, fighters and bounds", `match-marks.ts` pure,
 `match-marks-view.ts` for the drawing) are laid over the canvas: the ground
 line, two stand-ins where the fighters are (their start places, or the distance
@@ -271,8 +279,30 @@ slider's), the fighters' bounds and the frame of all the camera can show, placed
 as Ikemen GO places a fighter for the same camera.
 
 A layer's row, once selected, shows how the layer moves (`layer-facts.ts`): its
-`delta`, `velocity`, `sin.x`, `sin.y` and `id`, and the background controllers
-that act on it, each with its lines of the `.def` (`def-source.ts`).
+`delta`, `velocity`, `sin.x`, `sin.y` and `id`, the frame times of its animation,
+whether a wide layer covers the screen where the camera sees the farthest
+(`layer-reach.ts`), and the background controllers that act on it
+(`controllers.ts`), each with its lines of the `.def` (`def-source.ts`).
+`stage-controllers.ts` lists those of the whole stage in Details.
+
+A click on the stage chooses a layer:
+
+```mermaid
+flowchart LR
+    click["press and release\n(camera-controller.ts)"] --> point["point of the canvas\n(background-preview.ts)"]
+    point --> seen["layers seen there, front first\n(layer-picking.ts)"]
+    pixel["one pixel of one layer\n(layer-pixel.ts, blend-draw.ts)"] --> seen
+    seen --> pick["the first solid one,\nor the one behind the last chosen\n(layer-picking.ts)"]
+    pick --> outline["outline on the stage"]
+    pick --> row["row of the list\n(layer-list.ts)"]
+    pick --> line["line under the stage\n(chosen-layer.ts)"]
+```
+
+A layer's pixel is read by drawing that layer alone on a canvas of one pixel, with
+the code that draws the preview, so its tiles, perspective and clip are the same.
+A layer counts when it changes the picture there by 6% or more; the click goes
+first to one that changes it by half or more. The line under the stage keeps its
+height whatever it says, so that the next click falls on the same place.
 
 ## Animated BG playback
 

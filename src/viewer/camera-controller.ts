@@ -19,6 +19,7 @@ import {
   roundStartZoom,
   zoomAtDistance,
 } from "./match-zoom.ts";
+import { roundStartPosition } from "./round-start.ts";
 
 export type ViewMode = "overview" | "game-window";
 
@@ -38,7 +39,7 @@ export interface CameraController {
   matchZoom(): number;
   /** Whether the stage zooms with the fighters' distance at all. */
   zoomEnabled(): boolean;
-  /** The camera at its start, at the zoom of the round start. */
+  /** The camera where a round starts, at its zoom. */
   reset(): void;
 }
 
@@ -48,7 +49,7 @@ export function createCameraController(
   onChange: () => void,
 ): CameraController {
   let mode: ViewMode = "game-window";
-  let position: CameraPosition = { x: 0, y: 0 };
+  let position: CameraPosition = roundStartPosition(stage);
   let distance: number | null = null;
 
   function zoom(): number {
@@ -86,24 +87,34 @@ export function createCameraController(
     matchZoom: zoom,
     zoomEnabled: () => matchZoomEnabled(stage),
     reset() {
-      position = { x: 0, y: 0 };
+      position = roundStartPosition(stage);
       distance = null;
       onChange();
     },
   };
 }
 
-function label(): string {
+function label(isClickable: boolean): string {
+  if (isClickable) {
+    return t(
+      "background.stageLabelClick",
+      "Stage: drag it or use the arrow keys to move the camera, click it to choose a layer",
+    );
+  }
   return t(
     "background.stageLabel",
     "Stage: drag it or use the arrow keys to move the camera",
   );
 }
 
+/** How far the pointer goes, in pixels of the page, before a press is a drag and not a click. */
+const DRAG_FROM = 4;
+
 /**
  * Makes `target` (the box of the stage) a focus stop that the arrow keys move
  * the camera in, and `pointer` (what the pointer lands on) draggable. The
- * camera goes against the drag, sideways and up and down. Returns what
+ * camera goes against the drag, sideways and up and down. A press that lets go
+ * where it began is a click, reported to `onClick` in any view. Returns what
  * re-translates the label.
  */
 export function bindCameraInput(
@@ -111,10 +122,12 @@ export function bindCameraInput(
   pointer: HTMLElement,
   controller: CameraController,
   localCoordWidth: number,
+  onClick?: (event: MouseEvent) => void,
 ): () => void {
+  const isClickable = onClick !== undefined;
   target.tabIndex = 0;
   target.setAttribute("role", "group");
-  target.setAttribute("aria-label", label());
+  target.setAttribute("aria-label", label(isClickable));
 
   target.addEventListener("keydown", (event) => {
     if (!controller.movable()) return;
@@ -125,19 +138,28 @@ export function bindCameraInput(
     controller.moveTo({ x: at.x + step.x, y: at.y + step.y });
   });
 
-  let drag: { x: number; y: number; from: CameraPosition } | null = null;
+  let press: {
+    x: number;
+    y: number;
+    from: CameraPosition;
+    isDrag: boolean;
+  } | null = null;
   pointer.addEventListener("pointerdown", (event) => {
-    if (!controller.movable()) return;
-    drag = {
+    press = {
       x: event.clientX,
       y: event.clientY,
       from: controller.position(),
+      isDrag: false,
     };
     const pointerId = (event as PointerEvent).pointerId;
     if (pointerId !== undefined) pointer.setPointerCapture?.(pointerId);
   });
   pointer.addEventListener("pointermove", (event) => {
-    if (drag === null) return;
+    if (press === null) return;
+    const right = event.clientX - press.x;
+    const down = event.clientY - press.y;
+    if (Math.hypot(right, down) >= DRAG_FROM) press.isDrag = true;
+    if (!press.isDrag || !controller.movable()) return;
     const width = pointer.getBoundingClientRect().width;
     if (width <= 0) return;
     // Screen pixels to a stage unit: the view is GAME_VIEW.width pixels across
@@ -147,15 +169,18 @@ export function bindCameraInput(
     const screenPerUnit = (width / GAME_VIEW.width) * localScale;
     const zoom = controller.camera().zoom;
     controller.moveTo({
-      x: drag.from.x - (event.clientX - drag.x) / screenPerUnit,
-      y: drag.from.y - (event.clientY - drag.y) / (screenPerUnit * zoom),
+      x: press.from.x - right / screenPerUnit,
+      y: press.from.y - down / (screenPerUnit * zoom),
     });
   });
-  const endDrag = (): void => {
-    drag = null;
-  };
-  pointer.addEventListener("pointerup", endDrag);
-  pointer.addEventListener("pointercancel", endDrag);
+  pointer.addEventListener("pointerup", (event) => {
+    const isClick = press !== null && !press.isDrag;
+    press = null;
+    if (isClick && event.button === 0) onClick?.(event);
+  });
+  pointer.addEventListener("pointercancel", () => {
+    press = null;
+  });
 
-  return () => target.setAttribute("aria-label", label());
+  return () => target.setAttribute("aria-label", label(isClickable));
 }

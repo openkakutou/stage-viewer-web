@@ -4,8 +4,10 @@
 // placed for. Pure: no DOM.
 import type { BGCamera, StageData } from "../wasm/types.ts";
 import { GAME_VIEW, groundLevel, overviewCamera } from "./background-camera.ts";
+import { sightAcross } from "./camera-sight.ts";
 import { cameraRange } from "./camera-state.ts";
-import { roundStartZoom } from "./match-zoom.ts";
+import { groundName } from "./ground-origin.ts";
+import { roundStartZoom, startPlaces } from "./match-zoom.ts";
 
 export interface MatchMarks {
   /** The y the fighters' feet stand at. */
@@ -18,12 +20,11 @@ export interface MatchMarks {
   /** All the camera can show, at the ground's depth, from one end of its bounds to the other. */
   sight: { left: number; top: number; right: number; bottom: number };
   zoom: number;
-  /** The ground and the walls as the .def writes them, in stage units. */
-  written: { ground: number; wallLeft: number; wallRight: number };
+  /** The walls as the .def writes them, in stage units. */
+  written: { wallLeft: number; wallRight: number };
+  /** The ground's name, with its value and where it comes from. */
+  groundName: string;
 }
-
-/** The places Ikemen GO gives the fighters when the stage writes none (stage.go:1173-1174). */
-const DEFAULT_START_X = [-70, 70] as const;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -55,9 +56,7 @@ export function matchMarks(
   const { left, right } = stage.stageBoundaries;
   const wallLeft = Math.min(left, right) * localScale;
   const wallRight = Math.max(left, right) * localScale;
-  const starts = stage.playerStarts?.players;
-  let first = (starts?.[0]?.x ?? DEFAULT_START_X[0] / localScale) * localScale;
-  let second = (starts?.[1]?.x ?? DEFAULT_START_X[1] / localScale) * localScale;
+  let [first, second] = startPlaces(stage);
   if (distance !== null) {
     const middle = (first + second) / 2;
     first = middle - distance / 2;
@@ -65,7 +64,7 @@ export function matchMarks(
   }
 
   const range = cameraRange(stage, matchZoom);
-  const halfView = GAME_VIEW.width / 2 / matchZoom;
+  const across = sightAcross(stage);
   const above = groundLevel(stage, matchZoom);
   return {
     ground,
@@ -76,8 +75,8 @@ export function matchMarks(
     wallLeft: viewX(wallLeft),
     wallRight: viewX(wallRight),
     sight: {
-      left: viewX(range.left * localScale - halfView),
-      right: viewX(range.right * localScale + halfView),
+      left: viewX(across.left),
+      right: viewX(across.right),
       top: viewY(range.high * localScale - above / matchZoom),
       bottom: viewY(
         range.low * localScale + (GAME_VIEW.height - above) / matchZoom,
@@ -85,10 +84,10 @@ export function matchMarks(
     },
     zoom: camera.zoom,
     written: {
-      ground: stage.bgDef.resolvedZOffset ?? stage.bgDef.zOffset,
       wallLeft: Math.min(left, right),
       wallRight: Math.max(left, right),
     },
+    groundName: groundName(stage.bgDef),
   };
 }
 

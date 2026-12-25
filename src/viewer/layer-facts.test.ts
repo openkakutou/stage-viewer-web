@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BGCtrl, BGCtrlDef, BGElement } from "../wasm/types.ts";
-import { buildLayerFacts, controllersOf } from "./layer-facts.ts";
+import { controllersOf } from "./controllers.ts";
+import { buildLayerFacts } from "./layer-facts.ts";
 
 function layer(overrides: Partial<BGElement> = {}): BGElement {
   return {
@@ -147,6 +148,94 @@ describe("buildLayerFacts", () => {
     expect(
       element.querySelector(".layer-facts__controller")?.textContent,
     ).toContain("(unnamed) · velset · tick 10, 20");
+  });
+
+  describe("the animation of an anim layer", () => {
+    function animated(times: number[], onSeeAnimation = vi.fn()) {
+      const element = buildLayerFacts({
+        layer: layer({ type: "anim", actionNumber: 12 }),
+        groups: null,
+        animation: {
+          frames: times.map((time) => ({
+            sprite: { group: 0, image: 0 },
+            time,
+          })),
+          loopStart: 0,
+        },
+        onSeeAnimation,
+      });
+      return { element, onSeeAnimation };
+    }
+    const said = (times: number[]) =>
+      facts(animated(times).element)["Plays an animation (actionno)"];
+
+    it("says how long its frames last, which is what makes it fast or slow", () => {
+      expect(said([2, 2, 2])).toBe("12: 3 frames, 2 ticks each, 6 in all");
+      expect(said([2, 5])).toBe("12: 2 frames, 2, 5 ticks, 7 in all");
+      expect(said([4, 4, 4, 4, 4, 4, 9, 9])).toBe(
+        "12: 8 frames, 4, 4, 4, 4, 4, 4… ticks, 42 in all",
+      );
+    });
+
+    it("says the last frame stays when its time is -1", () => {
+      expect(said([3, -1])).toBe("12: 2 frames, 3 ticks, then the last stays");
+      expect(said([-1])).toBe("12: 1 frame, which stays");
+    });
+
+    it("shows the lines of its action", () => {
+      const { element, onSeeAnimation } = animated([2, 2]);
+
+      element
+        .querySelector<HTMLElement>(".layer-facts__animation-source")
+        ?.click();
+
+      expect(onSeeAnimation).toHaveBeenCalledWith(12);
+    });
+
+    it("is not spoken of for another type, and is said missing when the stage has none", () => {
+      expect(
+        facts(buildLayerFacts({ layer: layer(), groups: null })),
+      ).not.toHaveProperty("Plays an animation (actionno)");
+      const missing = buildLayerFacts({
+        layer: layer({ type: "anim", actionNumber: 12 }),
+        groups: null,
+      });
+      expect(facts(missing)["Plays an animation (actionno)"]).toBe(
+        "12: the stage has no such action",
+      );
+      expect(
+        missing.querySelector(".layer-facts__animation-source"),
+      ).toBeNull();
+    });
+  });
+
+  describe("a wide layer where the camera sees the farthest", () => {
+    async function said(reach: { left: number; right: number } | null) {
+      const element = buildLayerFacts({
+        layer: layer(),
+        groups: null,
+        reach: Promise.resolve(reach),
+      });
+      await Promise.resolve();
+      return facts(element)["At the ends of the camera, zoomed out"];
+    }
+
+    it("covers the screen, or stops before an edge by so many pixels of its picture", async () => {
+      expect(await said({ left: 0, right: 0 })).toBe("covers the screen");
+      expect(await said({ left: 31, right: 0 })).toBe(
+        "its picture is 31 px short on the left",
+      );
+      expect(await said({ left: 0, right: 40 })).toBe(
+        "its picture is 40 px short on the right",
+      );
+      expect(await said({ left: 31, right: 40 })).toBe(
+        "its picture is 31 px short on the left, 40 px on the right",
+      );
+    });
+
+    it("is not spoken of for a layer that is not wide", async () => {
+      expect(await said(null)).toBeUndefined();
+    });
   });
 
   it("says no controller acts on it when none does", () => {

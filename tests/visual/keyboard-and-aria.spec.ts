@@ -123,14 +123,15 @@ test("the Layers list takes a handful of Tab presses to cross, not three for eac
 }) => {
   await loadStage(page);
   const stops = await tabsToLeaveSection(page, "Layers");
-  // The panel, its help, the stage (one stop), the list (one stop), then the three actions of the row that is current (Hide, Show alone, See the source).
-  expect(stops).toHaveLength(7);
+  // The panel, its help, the stage (one stop); what plays it and frames it (the
+  // timeline, Play, Step, Reset, the speed, the view, the distance, the marks);
+  // the list (one stop), then the three actions of the row that is current (Hide, Show alone, See the source).
+  expect(stops).toHaveLength(15);
   expect(stops.filter((stop) => stop.startsWith("wuik-list-row"))).toHaveLength(
     1,
   );
-  expect(stops.filter((stop) => stop.startsWith("wuik-button"))).toHaveLength(
-    3,
-  );
+  const row = stops.findIndex((stop) => stop.startsWith("wuik-list-row"));
+  expect(stops.slice(row + 1)).toHaveLength(3);
 });
 
 test("the arrow keys walk the layers, and the actions of the row that has the focus follow it", async ({

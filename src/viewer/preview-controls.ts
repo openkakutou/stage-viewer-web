@@ -251,3 +251,44 @@ export function buildMarksSwitch(
   control.addEventListener("wuik-change", () => onChange(control.checked));
   return control;
 }
+
+/** What the marks show that the .def writes. */
+export type MarkedSetting = "ground" | "walls" | "camera";
+
+/** The sources of the marks: a button for each setting they are drawn from. */
+export function buildMarksSources(
+  onSee: (setting: MarkedSetting) => void,
+  localeRefreshers: Array<() => void>,
+): HTMLElement {
+  const element = document.createElement("div");
+  element.className = "background-preview__marks-sources";
+  element.setAttribute("role", "group");
+  const caption = document.createElement("span");
+  element.appendChild(caption);
+  const names: [MarkedSetting, () => string][] = [
+    ["ground", () => t("marks.sourceGround", "Ground")],
+    ["walls", () => t("marks.sourceWalls", "Fighters")],
+    ["camera", () => t("marks.sourceCamera", "Camera")],
+  ];
+  const buttons = names.map(([setting, name]) => {
+    const source = button(name);
+    source.addEventListener("click", () => onSee(setting));
+    element.appendChild(source);
+    return { source, name };
+  });
+  const translate = (): void => {
+    const heading = t("marks.sources", "See the source of");
+    caption.textContent = heading;
+    element.setAttribute("aria-label", heading);
+    for (const { source, name } of buttons) {
+      source.textContent = name();
+      source.setAttribute(
+        "aria-label",
+        t("marks.sourceOf", "{{name}}: see the source", { name: name() }),
+      );
+    }
+  };
+  translate();
+  localeRefreshers.push(translate);
+  return element;
+}

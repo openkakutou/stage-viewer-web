@@ -14,8 +14,8 @@ import { GAME_VIEW, aspectCorrection } from "./game-view.ts";
 /** Ikemen GO's `LegacyZoomMin`, the zoom out an `autozoom` stage gets when it writes none (stage's `ResolveCameraZoom`). */
 export const AUTO_ZOOM_OUT = 5 / 8;
 
-/** The two fighters 70 either side of the middle, as a round starts (`p1startx`/`p2startx` of the default `kfm` match), in view pixels. */
-export const START_DISTANCE = 140;
+/** The places Ikemen GO gives the two fighters when the stage writes none, in view pixels (stage.go:1173-1174). */
+const DEFAULT_STARTS = [-70, 70] as const;
 
 /** The value `stage` gives `tension` when the key is absent (camera.go:85). */
 const DEFAULT_TENSION = 50;
@@ -33,6 +33,44 @@ interface ZoomSettings {
   tension: number;
   /** One unit of the stage's localcoord in view pixels. */
   localScale: number;
+  /** The zoom that holds the height of `tensionhigh` and `tensionlow` around two standing fighters (camera.go:413-416). */
+  heightZoom: number;
+}
+
+/** Whether the camera follows height by `tensionlow` and `tensionhigh`, not by `verticalfollow` (stage.go:1442-1445, camera.go:169-171). */
+export function followsByTension(bgDef: BGdef): boolean {
+  if ((bgDef.tensionLow ?? null) !== null) return true;
+  return (bgDef.verticalFollow ?? 0) < 0;
+}
+
+/** The stage's `tensionhigh`, which the game reads only beside a `tensionlow`. */
+export function tensionHighOf(bgDef: BGdef): number {
+  if ((bgDef.tensionLow ?? null) === null) return 0;
+  return bgDef.tensionHigh ?? 0;
+}
+
+function heightZoomOf(
+  bgDef: BGdef,
+  localScale: number,
+  zoomOut: number,
+): number {
+  if (!followsByTension(bgDef)) return Number.POSITIVE_INFINITY;
+  const height = (tensionHighOf(bgDef) + (bgDef.tensionLow ?? 0)) * localScale;
+  return Math.max(zoomOut, GAME_VIEW.height / height);
+}
+
+/** Where the two fighters start a round, in view pixels from the stage's middle. */
+export function startPlaces(stage: StageData): [number, number] {
+  const localScale = GAME_VIEW.width / localWidthOf(stage.bgDef);
+  const [first, second] = stage.playerStarts?.players ?? [];
+  if (first === undefined || second === undefined) return [...DEFAULT_STARTS];
+  return [first.x * localScale, second.x * localScale];
+}
+
+/** How far apart the two fighters start a round, in view pixels. */
+export function startDistance(stage: StageData): number {
+  const [first, second] = startPlaces(stage);
+  return Math.abs(second - first);
 }
 
 function localWidthOf(bgDef: BGdef): number {
@@ -101,6 +139,7 @@ function settingsOf(stage: StageData): ZoomSettings {
     autoZoom: auto,
     tension,
     localScale,
+    heightZoom: heightZoomOf(bgDef, localScale, zoomOut),
   };
 }
 
@@ -119,8 +158,13 @@ export function zoomAtDistance(stage: StageData, distance: number): number {
   const settings = settingsOf(stage);
   if (!settings.enabled) return 1;
   const width = distance + 2 * settings.tension;
-  const wanted = GAME_VIEW.width / width;
+  const wanted = Math.min(GAME_VIEW.width / width, settings.heightZoom);
   return Math.max(settings.zoomOut, Math.min(settings.zoomIn, wanted));
+}
+
+/** The stage's `tension`, in view pixels: how near an edge of the view a fighter comes before the camera follows. */
+export function tensionOf(stage: StageData): number {
+  return settingsOf(stage).tension;
 }
 
 /** The distance at which the camera is fully zoomed out: the far end of the control (0 when the tension alone fills the view). */
@@ -132,7 +176,7 @@ export function maxFightersDistance(stage: StageData): number {
 
 /**
  * The zoom the game window opens at: what the camera of a match holds of the
- * two fighters at their round-start places (`START_DISTANCE`). Not `startzoom`:
+ * two fighters at their round-start places. Not `startzoom`:
  * the camera's first update puts the scale where its targets are (camera.go:
  * Init sets `skipSmoothing`, action :413-447 with a zoom-in delay of 0), so
  * startzoom 0.55 with zoomin 0.8 plays at 0.8 from the first tick (real Ikemen GO,
@@ -143,10 +187,10 @@ export function maxFightersDistance(stage: StageData): number {
  * first tick of that autozoom stage); upgrade when the camera's motion matters.
  */
 export function roundStartZoom(stage: StageData): number {
-  return zoomAtDistance(stage, START_DISTANCE);
+  return zoomAtDistance(stage, startDistance(stage));
 }
 
-/** The camera's bounds at a zoom, in the stage's units (not relative to its start), each pair ordered. */
+/** The camera's bounds at a zoom, in the stage's units, each pair ordered. */
 export interface ZoomedBounds {
   left: number;
   right: number;

@@ -1,7 +1,7 @@
 {
   "name": "stage-viewer-web",
   "private": true,
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Static web viewer for OpenKakutou MUGEN/Ikemen GO stage (background) files — layers, BG elements, parallax, and animated backgrounds.",
   "type": "module",
   "engines": {
@@ -29,7 +29,7 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
-    "@openkakutou/web-ui-kit": "^0.29.4",
+    "@openkakutou/web-ui-kit": "^0.29.5",
     "three": "^0.185.1"
   }
 }

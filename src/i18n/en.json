@@ -74,7 +74,8 @@
     "unreadableSheet": "The sprite sheet cannot be read: {{error}}",
     "unreadablePictures": "Pictures that cannot be read: {{pictures}}",
     "unreadableMore": "and {{more}} more",
-    "statusUnreadable": "its picture cannot be read"
+    "statusUnreadable": "its picture cannot be read",
+    "stageLabelClick": "Stage: drag it or use the arrow keys to move the camera, click it to choose a layer"
   },
   "model": {
     "loadingPreview": "Loading 3D preview…",
@@ -97,7 +98,7 @@
     },
     "help": {
       "preview": "The stage as a match shows it. Drag it or use the arrow keys to move the camera and see the parallax.",
-      "layers": "Every background layer, back to front. Select one to outline it on the stage.",
+      "layers": "Every background layer, back to front. Select one, or click it on the stage, to outline it and see how it moves.",
       "details": "Name, author, camera bounds and stage boundaries.",
       "files": "The files of the folder this stage was read from."
     },
@@ -164,13 +165,50 @@
     "id": "Id for the controllers (id)",
     "tick": "tick {{tick}}",
     "noController": "No controller acts on this layer.",
-    "controllers": "Controllers that act on this layer ({{count}})"
+    "controllers": "Controllers that act on this layer ({{count}})",
+    "animation": "Plays an animation (actionno)",
+    "noAction": "{{action}}: the stage has no such action",
+    "oneFrame": "{{action}}: 1 frame, which stays",
+    "framesThenStays": "{{action}}: {{frames}} frames, {{times}} ticks, then the last stays",
+    "framesAlike": "{{action}}: {{frames}} frames, {{time}} ticks each, {{total}} in all",
+    "frames": "{{action}}: {{frames}} frames, {{times}} ticks, {{total}} in all",
+    "seeAnimation": "See the frames of the animation",
+    "reach": "At the ends of the camera, zoomed out",
+    "covers": "covers the screen",
+    "shortBoth": "its picture is {{left}} px short on the left, {{right}} px on the right",
+    "shortLeft": "its picture is {{left}} px short on the left",
+    "shortRight": "its picture is {{right}} px short on the right"
   },
   "marks": {
     "switch": "Ground, fighters and bounds",
     "ground": "Ground (zoffset {{value}})",
     "description": "The ground line, where the two fighters stand, and the bounds of the fighters and of the camera",
     "sight": "End of what the camera shows",
-    "wall": "Fighters' bound ({{value}})"
+    "wall": "Fighters' bound ({{value}})",
+    "groundLinked": "Ground ({{value}}: zoffset {{zoffset}}, moved by the layer with id {{id}})",
+    "groundModel": "Ground ({{value}}, from the model's offset)",
+    "sources": "See the source of",
+    "sourceOf": "{{name}}: see the source",
+    "sourceGround": "Ground",
+    "sourceWalls": "Fighters",
+    "sourceCamera": "Camera"
+  },
+  "chosenLayer": {
+    "hint": "Click the stage to choose the layer you point at.",
+    "nothing": "No layer is seen there.",
+    "oneOf": "{{layer}} · {{place}} of {{count}} layers here: click again for the one behind",
+    "showInLayers": "Show in Layers",
+    "lastOf": "{{layer}} · {{place}} of {{count}} layers here: click again for the one in front"
+  },
+  "controllers": {
+    "heading": "Background controllers",
+    "none": "This stage has no background controller.",
+    "every": "Every controller ({{number}})",
+    "everyLayer": "acts on every layer",
+    "noSuchLayer": "id {{ids}}, no such layer",
+    "actsOn": "acts on {{layers}}",
+    "actsOnMore": "acts on {{layers}} and {{more}} more",
+    "lostOne": "1 controller acts on no layer: no layer has its id.",
+    "lostMany": "{{number}} controllers act on no layer: no layer has their id."
   }
 }

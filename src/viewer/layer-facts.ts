@@ -2,41 +2,14 @@
 // itself, to and fro, and by which controllers of the stage, each value under
 // the key the .def writes it with.
 import { t } from "../i18n/i18n.ts";
-import type { BGCtrl, BGCtrlDef, BGElement, BGSine } from "../wasm/types.ts";
-
-/** A controller acting on a layer. */
-export interface ActingController {
-  group: BGCtrlDef;
-  controller: BGCtrl;
-  /** Its place among the controllers of every group, in the order of the file. */
-  order: number;
-}
-
-/** Ikemen GO's rule (stage.go:1687-1720 and 1776-1785, as the stage library's `ctrlTargets`): the controller's ids, else its group's; none, or -1 alone, is every layer. */
-function targets(ids: readonly number[], layerId: number): boolean {
-  if (ids.length === 0) return true;
-  if (ids.length === 1 && ids[0] === -1) return true;
-  return layerId >= 0 && ids.includes(layerId);
-}
-
-export function controllersOf(
-  groups: readonly BGCtrlDef[] | null,
-  layer: BGElement,
-): ActingController[] {
-  const acting: ActingController[] = [];
-  let order = 0;
-  for (const group of groups ?? []) {
-    for (const controller of group.controllers ?? []) {
-      let ids = controller.ctrlIds ?? [];
-      if (ids.length === 0) ids = group.ctrlIds ?? [];
-      if (targets(ids, layer.id ?? 0)) {
-        acting.push({ group, controller, order });
-      }
-      order += 1;
-    }
-  }
-  return acting;
-}
+import type {
+  BGAnimation,
+  BGCtrlDef,
+  BGElement,
+  BGSine,
+} from "../wasm/types.ts";
+import { controllersOf, describeController } from "./controllers.ts";
+import type { LayerReach } from "./layer-reach.ts";
 
 function no(): string {
   return t("layerFacts.no", "no");
@@ -59,12 +32,68 @@ function swing(sine: BGSine | null | undefined): string {
   );
 }
 
-function factsOf(layer: BGElement): [string, string][] {
+/** How many frame times are written out before the rest is left to the total. */
+const TIMES_AT_MOST = 6;
+
+/** How long the frames of a layer's action last: what makes it fast or slow. */
+function animationText(
+  actionNumber: number,
+  animation: BGAnimation | undefined,
+): string {
+  const action = String(actionNumber);
+  if (animation === undefined) {
+    return t(
+      "layerFacts.noAction",
+      "{{action}}: the stage has no such action",
+      { action },
+    );
+  }
+  const times = animation.frames.map(({ time }) => time);
+  const frames = String(times.length);
+  const stays = times.at(-1) === -1;
+  const lasting = times.filter((time) => time >= 0);
+  if (stays && lasting.length === 0) {
+    return t("layerFacts.oneFrame", "{{action}}: 1 frame, which stays", {
+      action,
+    });
+  }
+  let written = lasting.slice(0, TIMES_AT_MOST).join(", ");
+  if (lasting.length > TIMES_AT_MOST) written += "…";
+  if (stays) {
+    return t(
+      "layerFacts.framesThenStays",
+      "{{action}}: {{frames}} frames, {{times}} ticks, then the last stays",
+      { action, frames, times: written },
+    );
+  }
+  const total = String(lasting.reduce((sum, time) => sum + time, 0));
+  if (times.length > 1 && lasting.every((time) => time === lasting[0])) {
+    return t(
+      "layerFacts.framesAlike",
+      "{{action}}: {{frames}} frames, {{time}} ticks each, {{total}} in all",
+      { action, frames, time: String(lasting[0]), total },
+    );
+  }
+  return t(
+    "layerFacts.frames",
+    "{{action}}: {{frames}} frames, {{times}} ticks, {{total}} in all",
+    { action, frames, times: written, total },
+  );
+}
+
+function factsOf({ layer, animation }: LayerFactsOptions): [string, string][] {
   const velocityX = layer.velocityX ?? 0;
   const velocityY = layer.velocityY ?? 0;
   let velocity = no();
   if (velocityX !== 0 || velocityY !== 0) {
     velocity = pair(velocityX, velocityY);
+  }
+  const played: [string, string][] = [];
+  if (layer.type === "anim") {
+    played.push([
+      t("layerFacts.animation", "Plays an animation (actionno)"),
+      animationText(layer.actionNumber, animation),
+    ]);
   }
   return [
     [
@@ -74,24 +103,35 @@ function factsOf(layer: BGElement): [string, string][] {
     [t("layerFacts.velocity", "Moves by itself, a tick (velocity)"), velocity],
     [t("layerFacts.sinX", "Swings sideways (sin.x)"), swing(layer.sinX)],
     [t("layerFacts.sinY", "Swings up and down (sin.y)"), swing(layer.sinY)],
+    ...played,
     [t("layerFacts.id", "Id for the controllers (id)"), String(layer.id ?? 0)],
   ];
 }
 
-function describe({ group, controller }: ActingController): string {
-  const params = controller.params ?? [];
-  const written = params.find(({ key }) => key === "time")?.value;
-  const values = params
-    .filter(({ key }) => key !== "time")
-    .map(({ key, value }) => `${key} = ${value}`);
-  return [
-    group.name || t("background.unnamed", "(unnamed)"),
-    controller.type,
-    t("layerFacts.tick", "tick {{tick}}", {
-      tick: written ?? String(controller.time),
-    }),
-    ...values,
-  ].join(" · ");
+function reachText({ left, right }: LayerReach): string {
+  const values = { left: String(left), right: String(right) };
+  if (left > 0 && right > 0) {
+    return t(
+      "layerFacts.shortBoth",
+      "its picture is {{left}} px short on the left, {{right}} px on the right",
+      values,
+    );
+  }
+  if (left > 0) {
+    return t(
+      "layerFacts.shortLeft",
+      "its picture is {{left}} px short on the left",
+      values,
+    );
+  }
+  if (right > 0) {
+    return t(
+      "layerFacts.shortRight",
+      "its picture is {{right}} px short on the right",
+      values,
+    );
+  }
+  return t("layerFacts.covers", "covers the screen");
 }
 
 export interface LayerFactsOptions {
@@ -99,6 +139,12 @@ export interface LayerFactsOptions {
   groups: readonly BGCtrlDef[] | null;
   /** Opens the .def lines of the controller at `order`; without it the controllers have no such action. */
   onSeeController?: (order: number) => void;
+  /** The action an `anim` layer plays, when the stage has it. */
+  animation?: BGAnimation;
+  /** Opens the .def lines of an action; without it the animation has no such action. */
+  onSeeAnimation?: (actionNumber: number) => void;
+  /** Whether the layer covers the screen where the camera sees the farthest; `null` for one that is not wide. Its line comes with the answer. */
+  reach?: Promise<LayerReach | null>;
 }
 
 export function buildLayerFacts(options: LayerFactsOptions): HTMLElement {
@@ -106,14 +152,39 @@ export function buildLayerFacts(options: LayerFactsOptions): HTMLElement {
   element.className = "layer-facts";
   const list = document.createElement("dl");
   list.className = "layer-facts__list";
-  for (const [name, value] of factsOf(options.layer)) {
+  function addFact(name: string, value: string): void {
     const term = document.createElement("dt");
     term.textContent = name;
     const definition = document.createElement("dd");
     definition.textContent = value;
     list.append(term, definition);
   }
+  for (const [name, value] of factsOf(options)) addFact(name, value);
+  void options.reach?.then((reach) => {
+    if (reach === null) return;
+    addFact(
+      t("layerFacts.reach", "At the ends of the camera, zoomed out"),
+      reachText(reach),
+    );
+  });
   element.appendChild(list);
+
+  const { layer, animation, onSeeAnimation } = options;
+  if (
+    layer.type === "anim" &&
+    animation !== undefined &&
+    onSeeAnimation !== undefined
+  ) {
+    const source = document.createElement("wuik-button");
+    source.setAttribute("variant", "secondary");
+    source.className = "layer-facts__animation-source";
+    source.textContent = t(
+      "layerFacts.seeAnimation",
+      "See the frames of the animation",
+    );
+    source.addEventListener("click", () => onSeeAnimation(layer.actionNumber));
+    element.appendChild(source);
+  }
 
   const acting = controllersOf(options.groups, options.layer);
   const heading = document.createElement("p");
@@ -137,7 +208,7 @@ export function buildLayerFacts(options: LayerFactsOptions): HTMLElement {
     const item = document.createElement("li");
     item.className = "layer-facts__controller";
     const text = document.createElement("span");
-    text.textContent = describe(entry);
+    text.textContent = describeController(entry);
     item.appendChild(text);
     const { onSeeController } = options;
     if (onSeeController !== undefined) {
@@ -147,7 +218,7 @@ export function buildLayerFacts(options: LayerFactsOptions): HTMLElement {
       button.setAttribute(
         "aria-label",
         t("background.seeSourceOf", "See the source of {{layer}}", {
-          layer: describe(entry),
+          layer: describeController(entry),
         }),
       );
       button.addEventListener("click", () => onSeeController(entry.order));

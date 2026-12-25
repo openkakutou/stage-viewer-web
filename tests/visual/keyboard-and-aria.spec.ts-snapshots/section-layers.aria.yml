@@ -1,37 +1,69 @@
 - tabpanel "Layers":
   - heading "Layers" [level=1]
   - 'button "Help: Layers"': "?"
-  - 'group "Stage: drag it or use the arrow keys to move the camera"'
+  - 'group "Stage: drag it or use the arrow keys to move the camera, click it to choose a layer"'
+  - status "Click the stage to choose the layer you point at."
+  - slider "Timeline": "0"
+  - paragraph: "/Tick 0 · \\d+\\.\\d+ s · Loop: \\d+ ticks \\(\\d+\\.\\d+ s\\)/"
+  - button "Play"
+  - button "Step"
+  - button "Reset"
+  - text: Speed
+  - combobox "Speed":
+    - option "¼×"
+    - option "½×"
+    - option "1×" [selected]
+    - option "2×"
+  - text: View
+  - combobox "View":
+    - option "Overview"
+    - option "Game window" [selected]
+  - text: Fighters' distance
+  - slider "Fighters' distance": /\d+/
+  - text: /\d+ px/
+  - switch "Ground, fighters and bounds"
+  - text: Ground, fighters and bounds
   - button /0 · normal · layer 0 · \(0, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
   - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(0, \d+\)/
   - button /0 · normal · layer 0 · \(\d+, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(\d+, \d+\)/
   - button /Show 0 · normal · layer 0 · \(\d+, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(\d+, \d+\)/
   - button /0 · normal · layer 0 · \(-\d+, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(-\d+, \d+\)/
   - button /Show 0 · normal · layer 0 · \(-\d+, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(-\d+, \d+\)/
   - button /0 · normal · layer 0 · \(-\d+, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(-\d+, \d+\)/
   - button /Show 0 · normal · layer 0 · \(-\d+, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(-\d+, \d+\)/
   - button /0 · normal · layer 0 · \(0, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
   - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(0, \d+\)/
   - button /0 · normal · layer 0 · \(0, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
   - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(0, \d+\)/
   - button /0 · normal · layer 0 · \(\d+, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(\d+, \d+\)/
   - button /Show 0 · normal · layer 0 · \(\d+, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(\d+, \d+\)/
   - button /0 · normal · layer 0 · \(0, \d+\)/
   - button /Hide 0 · normal · layer 0 · \(0, \d+\)/
   - button /Show 0 · normal · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /See the source of 0 · normal · layer 0 · \(0, \d+\)/
   - button /0 · anim · layer 0 · \(-\d+, -\d+\)/
   - button /Hide 0 · anim · layer 0 · \(-\d+, -\d+\)/
   - button /Show 0 · anim · layer 0 · \(-\d+, -\d+\) alone/: Show alone
+  - button /See the source of 0 · anim · layer 0 · \(-\d+, -\d+\)/
   - button /1 · parallax · layer 0 · \(0, \d+\)/
   - button /Hide 1 · parallax · layer 0 · \(0, \d+\)/
   - button /Show 1 · parallax · layer 0 · \(0, \d+\) alone/: Show alone
+  - button /See the source of 1 · parallax · layer 0 · \(0, \d+\)/
   - button "0 · normal · layer 1 · (0, 0)"
   - button "Hide 0 · normal · layer 1 · (0, 0)"
   - button "Show 0 · normal · layer 1 · (0, 0) alone": Show alone
+  - button "See the source of 0 · normal · layer 1 · (0, 0)"

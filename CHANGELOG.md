@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-25
+
+### Added
+
+- A click on the stage chooses the layer seen under the pointer, by its own pixels (tiles, perspective and blend included): its outline on the stage, its row in the Layers list, its name under the stage. Each click at the same place goes to the layer behind; a faint haze or glow in front comes after what is seen through it. In the Preview, "Show in Layers" opens the list on its row. With the keyboard, the list does the same.
+- The Layers section plays the stage: the timeline, Play, Step, Reset, the speed and, on a wide screen, the view, the fighters' distance and the marks are beside the list, as in the Preview.
+- The lines of the `.def` for the ground, the fighters' bounds and the camera's bounds, one click from the Preview while "Ground, fighters and bounds" is on. The ground says where it comes from: `zoffset`, the layer `zoffsetlink` names, or the 3D model's offset.
+- Choosing an `anim` layer says how long the frames of its animation last, with "See the frames of the animation" (the lines of its `[Begin Action]`): a sign that flashes has no velocity, sine or controller, and nothing said what to change.
+- Choosing a layer at least half as wide as the screen says whether its picture still covers the screen at both ends of the camera, zoomed out, and else how many pixels of it are missing on each side.
+- Details lists the background controllers of the stage, each with the layers it acts on and its source; those that act on no layer come first, with the ids no layer has.
+
+### Fixed
+
+- The stage opens where a round does. The camera was put at 0; the game's rests on `boundlow` when the floor tension or `tensionlow` push it there (ColdTourRussia: 4 and 6.75 pixels of the 240 of the view; Dengeki_Subway, whose `boundlow` is -24: 24 pixels), so the layers, the ground line and the fighters were off by as much. Checked on eight stages against the running Ikemen GO.
+- `startx` and `starty` no longer shift the camera's bounds, and the camera starts from `startx` (it started from 0): the game reads the bounds from the stage's own origin.
+- The zoom of a round's start counts the fighters' own places (`p1startx`, `p2startx`), not 140 pixels for every stage, and the height `tensionhigh` and `tensionlow` ask for.
+- "End of what the camera shows" stops where the fighters stop taking the camera (their bounds and the tension), when that is short of the camera's bounds (Otherworldly Forest).
+
+### Changed
+
+- A press on the stage is a drag from 4 pixels on; under that it is a click.
+- Uses web-ui-kit 0.29.5 (the popup of the `.def` lines numbers each line on its own row).
+
 ## [0.20.0] - 2026-12-25
 
 ### Added
@@ -203,7 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The app now uses the shared OpenKakutou design system for its layout and visual style, and can load a stage file (background, camera, and layer data) through the underlying stage library — the on-screen file loading and preview screens themselves come in later updates.
 
-[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/openkakutou/stage-viewer-web/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/openkakutou/stage-viewer-web/compare/v0.17.0...v0.18.0

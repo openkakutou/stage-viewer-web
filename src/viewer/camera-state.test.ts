@@ -27,22 +27,12 @@ function stage(overrides: {
 }
 
 describe("cameraRange", () => {
-  it("is the camera bounds, relative to where the camera starts", () => {
+  it("is the camera bounds as written, wherever the camera starts", () => {
     const range = cameraRange(
       stage({ bgDef: { cameraStartX: 20, cameraStartY: -10 } }),
     );
 
-    // left -100 - 20, right 300 - 20, high -60 - (-10), low 20 - (-10)
-    expect(range).toEqual({ left: -120, right: 280, high: -50, low: 30 });
-  });
-
-  it("reads a missing start as 0", () => {
-    expect(cameraRange(stage({}))).toEqual({
-      left: -100,
-      right: 300,
-      high: -60,
-      low: 20,
-    });
+    expect(range).toEqual({ left: -100, right: 300, high: -60, low: 20 });
   });
 
   it("orders edges the file wrote the wrong way round", () => {

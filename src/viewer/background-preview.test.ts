@@ -2366,7 +2366,7 @@ describe("renderBackgroundPreview — the camera, the playback buttons and the l
   function sizeCanvas(root: HTMLElement): HTMLElement {
     const canvas = root.querySelector("canvas") as HTMLCanvasElement;
     canvas.getBoundingClientRect = () =>
-      ({ width: 640, height: 480 }) as DOMRect;
+      ({ left: 0, top: 0, width: 640, height: 480 }) as DOMRect;
     return canvas;
   }
 
@@ -2415,6 +2415,149 @@ describe("renderBackgroundPreview — the camera, the playback buttons and the l
     pointer(canvas, "pointermove", 9000, 200);
     await vi.waitFor(() => {
       expect(lastCamera().x).toBe(-100); // boundleft
+    });
+  });
+
+  describe("a click on the stage", () => {
+    const chosenRow = (root: HTMLElement) =>
+      root.querySelector<HTMLElement>(".background-preview__row[selected]")
+        ?.dataset.elementIndex;
+    const line = (root: HTMLElement) =>
+      root.querySelector(".chosen-layer__text")?.textContent;
+
+    /** Presses and lets go at a point, as a mouse does. */
+    function click(canvas: HTMLElement, x: number, y: number): void {
+      pointer(canvas, "pointerdown", x, y);
+      pointer(canvas, "pointerup", x, y);
+    }
+
+    /** Three layers over one another, all seen everywhere but where the middle one has a hole. */
+    async function renderThree(): Promise<{
+      root: HTMLElement;
+      canvas: HTMLElement;
+      drawComposition: ReturnType<typeof vi.fn>;
+      onShowInLayers: ReturnType<typeof vi.fn>;
+      asked: { x: number; y: number }[];
+    }> {
+      const asked: { x: number; y: number }[] = [];
+      const drawComposition = vi.fn();
+      const onShowInLayers = vi.fn();
+      const root = await renderReady(
+        {
+          drawComposition,
+          onShowInLayers,
+          readSpritePixel: (command, at) => {
+            asked.push(at);
+            const hasHole = command.elementIndex === 1 && at.x < 20;
+            return {
+              red: 200,
+              green: 0,
+              blue: 0,
+              alpha: hasHole ? 0 : 255,
+            };
+          },
+        },
+        3,
+      );
+      return {
+        root,
+        canvas: sizeCanvas(root),
+        drawComposition,
+        onShowInLayers,
+        asked,
+      };
+    }
+
+    it("chooses the layer seen there: its outline, its row and its name", async () => {
+      const { root, canvas, drawComposition, asked } = await renderThree();
+      expect(line(root)).toBe(
+        "Click the stage to choose the layer you point at.",
+      );
+
+      click(canvas, 300, 200);
+
+      // 640 screen pixels for the 320 of the canvas.
+      expect(asked[0]).toEqual({ x: 150, y: 100 });
+      expect(chosenRow(root)).toBe("2");
+      expect(drawComposition.mock.lastCall?.[2]).toBe(2);
+      expect(line(root)).toContain("layer2");
+      expect(line(root)).toContain("1 of 3");
+    });
+
+    it("goes to the one behind with each click at the same place, leaving out one with nothing there", async () => {
+      const { root, canvas } = await renderThree();
+
+      click(canvas, 300, 200);
+      click(canvas, 300, 200);
+      expect(chosenRow(root)).toBe("1");
+
+      click(canvas, 30, 200);
+      expect(chosenRow(root)).toBe("2");
+      click(canvas, 30, 200);
+      expect(chosenRow(root)).toBe("0");
+    });
+
+    it("does not count a layer that is hidden", async () => {
+      const { root, canvas } = await renderThree();
+      const hide = root.querySelectorAll<HTMLElement>(
+        ".background-preview__hide",
+      )[2] as HTMLElement;
+      hide.click();
+
+      click(canvas, 300, 200);
+
+      expect(chosenRow(root)).toBe("1");
+    });
+
+    it("is not a drag: a hand that shakes by two pixels chooses and does not move the camera, one that goes further moves it and chooses nothing", async () => {
+      const { root, canvas } = await renderThree();
+
+      pointer(canvas, "pointerdown", 300, 200);
+      pointer(canvas, "pointermove", 302, 201);
+      pointer(canvas, "pointerup", 302, 201);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(chosenRow(root)).toBe("2");
+      expect(lastCamera().x).toBe(0);
+
+      pointer(canvas, "pointerdown", 100, 200);
+      pointer(canvas, "pointermove", 60, 200);
+      pointer(canvas, "pointermove", 100, 200);
+      pointer(canvas, "pointerup", 100, 200);
+      expect(line(root)).toContain("1 of 3");
+      expect(chosenRow(root)).toBe("2");
+    });
+
+    it("chooses in the overview too, where nothing moves", async () => {
+      const { root, canvas } = await renderThree();
+      const view = root.querySelector(
+        ".background-preview__view-mode",
+      ) as HTMLElement;
+      view.dispatchEvent(
+        new CustomEvent("wuik-change", { detail: { value: "overview" } }),
+      );
+
+      click(canvas, 300, 200);
+
+      expect(chosenRow(root)).toBe("2");
+    });
+
+    it("chooses nothing where no layer is seen, and says so", async () => {
+      const root = await renderReady({ readSpritePixel: () => null });
+      const canvas = sizeCanvas(root);
+
+      click(canvas, 300, 200);
+
+      expect(chosenRow(root)).toBeUndefined();
+      expect(line(root)).toBe("No layer is seen there.");
+    });
+
+    it("has the layer's row in the Layers section one click away", async () => {
+      const { root, canvas, onShowInLayers } = await renderThree();
+      click(canvas, 300, 200);
+
+      root.querySelector<HTMLElement>(".chosen-layer wuik-button")?.click();
+
+      expect(onShowInLayers).toHaveBeenCalledOnce();
     });
   });
 
@@ -2948,7 +3091,9 @@ describe("renderBackgroundPreview — the timeline", () => {
   it("sits between the stage and the buttons, from tick 0 to the end of the stage's loop", async () => {
     const { root, slider, readout } = await renderTimeline();
     const panel = root.querySelector(".background-preview") as HTMLElement;
-    const order = Array.from(panel.children).map((child) => child.className);
+    const order = Array.from(panel.querySelectorAll("div, wuik-toolbar")).map(
+      (part) => part.className,
+    );
 
     expect(slider.getAttribute("max")).toBe("60"); // two frames of 30 ticks
     expect(readout()).toBe("Tick 0 · 0.00 s · Loop: 60 ticks (1.00 s)");

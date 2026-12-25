@@ -13,6 +13,7 @@
   - definition: /-\d+/
   - term: Low
   - definition: /-\d+/
+  - button "See the source"
   - heading "Stage Boundaries" [level=3]
   - term: Left
   - definition: /-\d+/
@@ -23,3 +24,10 @@
   - term: Bottom
   - definition: "0"
   - paragraph: This is a 2D stage — Top and Bottom bounds are not used.
+  - button "See the source"
+  - heading "Ground" [level=3]
+  - term: Ground line (zoffset)
+  - definition: /\d+/
+  - button "See the source"
+  - heading "Background controllers" [level=3]
+  - paragraph: This stage has no background controller.

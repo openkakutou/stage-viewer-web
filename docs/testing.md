@@ -106,3 +106,34 @@ Passing tests are not treated as proof the UI renders correctly. The app shell w
 
 The timeline was checked the same way on EXShadowPokemonGym (idle fighters, ticks 600, 1200 and 1800; the viewer reaches each by one jump of the timeline). The camera of a match (zoom with the fighters' distance, its range, its scrolling) and the animation tick were checked against real Ikemen GO frames, not in CI: the reference checkout's build ran in the `ikemen-record` docker image (no network, one container at a time) a scripted match of two Kung Fu Men on cvs2london, cvs2aomori, Otherworldly Forest, Training and a Training edited to `autozoom`: idle through the intro, apart, together, both into the left corner, both into the right corner, a jump. The game's per-tick dump gives the camera (`Pos`, `Scale`) and a picture of the 960 by 720 game view is taken every 20 ticks. The viewer is then set to the camera of a tick (its fighters' distance slider for the zoom, a drag for the position, Step for the tick) and its canvas is registered on the game's picture by a brute-force search of the shift that minimises the mean absolute grey difference, the lifebar, the fighters (from the dump) and, at the "FIGHT!" banner, a band masked, with a parabola for the sub-pixel. The figures and what they showed are in `.ux/decisions/003-one-camera-for-both-kinds-of-stage.md`. To repeat it: write the match as an `inputs.txt` for the engine's `ikemen-trace replay`, play the replay with `OK_REPLAY` and `OK_SHOTS_AT` set, keep `IKEMEN_DUMP` lines; the game's first frame is black (a fade in), so take pictures from tick 20.
 
+### The marks of a match against the running game
+
+"Ground, fighters and bounds" and the place the preview opens at were compared with the running Ikemen GO (its nightly build in the `ikemen-record` docker image, no network, one container at a time), not in CI. Two Kung Fu Men, whose copy had a state that moves them by the clock, stood at their start places, both at the left end, both at the right end, one at each end, both 3000 pixels up, one at each end 3000 up, and together. A Lua module dumped the camera and the fighters at each tick, and took a picture of each phase with the collision display on, which marks each fighter's position with a white cross. The game drew at 640 by 480 with a 4:3 fight aspect: two of its pixels are one of the view's.
+
+Places in pixels of the 320 by 240 view: the fighters' x and the y of their feet at the start of a round, as the game's camera and positions give them (the crosses of the pictures are within half a pixel of them), and the viewer's marks in v0.20.0 and now.
+
+| Stage (kind) | Game: x, x, y | v0.20.0 | Now |
+|---|---|---|---|
+| XX'SUNSET'XX_TWS (`zoffsetlink`, 640 by 360, zoom, tensions) | 96.25, 223.75, 218 | the same | the same |
+| Otherworldly Forest (1280 by 720, zoom 0.4 to 0.8, tension 0) | 60, 260, 220 | the same | the same |
+| XX'GARAGE'XX (`hires`, zoom, tensions) | 97, 223, 230 | the same | the same |
+| ColdTourRussia Zoom (640 by 480, `zoffset` 460, `boundlow` 15) | 97, 223, 223.25 | y 230 | the same |
+| ColdTourRussia NoZoom (`boundlow` 8, floor tension) | 90, 230, 212 | y 216 | the same |
+| Dengeki_Subway (`boundlow` -24, `cuthigh`, `cutlow`) | 90, 230, 224 | y 200 | the same |
+| XX'GARAGE'XX edited (`startx` 40, `starty` -20, `tensionhigh` 200, `zoomout` 0.7) | 77.78, 189.78, 230 | 97, 223, 230 | the same |
+| cvs2aomori (3D, `zoffset` 770) | 90, 230, 214.25 | the same | the same |
+
+The camera's place at its bounds, in view pixels at zoom 1 (left and right at the round's zoom, then zoomed out; high; low):
+
+| Stage | Game | Viewer |
+|---|---|---|
+| XX'SUNSET'XX_TWS | -102.82, 102.82; right 70 at 0.65; -40; 0 | the same |
+| Otherworldly Forest | -20, 20; 0 at 0.7273; -300; 0 | bounds -262.5, 262.5; the fighters' bounds stop the camera first, which the frame of the marks now counts |
+| XX'GARAGE'XX | -114.99, 114.99; right 100 at 0.83; -6; 0 | the same |
+| ColdTourRussia Zoom | -77.56, 77.56; right 42 at 0.75; -175; 7.5 | the same |
+| ColdTourRussia NoZoom | -96, 96; -240; 4 | the same |
+| Dengeki_Subway | left -640; -550; -24 | the same (the camera had not reached its right end, 640, when the picture was taken) |
+| XX'GARAGE'XX edited | -128.57, 128.57; right 100 at 0.7; -6; 0 | the same |
+| cvs2aomori | -197.5, 197.5; right 157.5 at 0.8; high -108.75; 0 | the same |
+
+Not covered: a stage that writes `boundhighzoomdelta` or `autozoom`, and the wider view Ikemen GO gives a 16:9 stage by default (`FightAspectWidth = -1`, the stage's own aspect), which the viewer does not draw.

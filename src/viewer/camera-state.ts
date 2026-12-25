@@ -1,8 +1,8 @@
 // The camera of the preview, as a position the user moves inside the bounds
 // the stage declares (`boundleft`/`boundright`/`boundhigh`/`boundlow`), the
 // way the game's own camera is held to them. Pure: no DOM. Positions are in
-// stage units (the stage's localcoord), relative to where the camera starts
-// (`startx`/`starty`), as Ikemen GO's camera `Pos` is.
+// stage units (the stage's localcoord), from the stage's own origin, as Ikemen
+// GO's camera `Pos` is (camera.go:204-205; run on a stage with a `startx`).
 import type { BGCamera, StageData } from "../wasm/types.ts";
 import { gameWindowCamera } from "./background-camera.ts";
 import { GAME_VIEW } from "./game-view.ts";
@@ -24,28 +24,26 @@ export interface CameraRange {
 export const KEY_STEP = 8;
 
 /**
- * The camera bounds relative to the camera's start, each pair ordered (a file
- * may write them the wrong way round). With `zoom`, the range the game's camera
+ * The camera bounds, each pair ordered (a file may write them the wrong way
+ * round). With `zoom`, the range the game's camera
  * has at that zoom (`boundsAtZoom`); without it, the bounds as written.
  */
 export function cameraRange(stage: StageData, zoom?: number): CameraRange {
-  const { cameraBounds, bgDef } = stage;
-  const startX = bgDef.cameraStartX ?? 0;
-  const startY = bgDef.cameraStartY ?? 0;
-  const low = Math.max(cameraBounds.high, cameraBounds.low) - startY;
+  const { cameraBounds } = stage;
+  const low = Math.max(cameraBounds.high, cameraBounds.low);
   if (zoom === undefined) {
     return {
-      left: Math.min(cameraBounds.left, cameraBounds.right) - startX,
-      right: Math.max(cameraBounds.left, cameraBounds.right) - startX,
-      high: Math.min(cameraBounds.high, cameraBounds.low) - startY,
+      left: Math.min(cameraBounds.left, cameraBounds.right),
+      right: Math.max(cameraBounds.left, cameraBounds.right),
+      high: Math.min(cameraBounds.high, cameraBounds.low),
       low,
     };
   }
   const bounds = boundsAtZoom(stage, zoom);
   return {
-    left: bounds.left - startX,
-    right: bounds.right - startX,
-    high: bounds.high - startY,
+    left: bounds.left,
+    right: bounds.right,
+    high: bounds.high,
     low,
   };
 }
@@ -102,7 +100,7 @@ export function arrowKeyStep(key: string): CameraPosition | null {
 
 /**
  * The camera the `stage` module places the layers for: the game window at the
- * stage's start zoom, moved to `position`. x is in view pixels; y is too, scaled
+ * zoom of the round start, or at `zoom`, with the camera at `position`. x is in view pixels; y is too, scaled
  * by the zoom as `overviewCamera` scales the lowest camera position.
  */
 export function moduleCamera(

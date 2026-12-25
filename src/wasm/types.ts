@@ -102,6 +102,8 @@ export interface BGdef {
   zoomInDelay?: number | null;
   /** What the module resolved for the ground (`zoffsetlink` applied), in stage units; read by `viewer/background-camera.ts`. */
   resolvedZOffset?: number;
+  /** The id of the layer the ground line is linked to; `null` when the stage writes none. */
+  zOffsetLink?: number | null;
   hires?: boolean;
   autoZoom?: boolean;
   zoomAnchorBottom?: boolean | null;
@@ -110,6 +112,11 @@ export interface BGdef {
   cutLow?: number | null;
   /** `[Camera]` keys the module gives with Ikemen GO's defaults applied (stage v0.34.0): `tension` 50 when absent; `verticalFollow` and `boundHighZoomDelta` are `null` when absent (Ikemen GO's 0.2, and 0 or, with autozoom, 1). */
   tension?: number;
+  /** `tensionlow`, `null` when absent: written, it switches the game to the other way of following height, and has `tensionHigh` read. */
+  tensionLow?: number | null;
+  tensionHigh?: number;
+  floorTension?: number;
+  verticalFollowZoomDelta?: number;
   verticalFollow?: number | null;
   boundHighZoomDelta?: number | null;
   /** True when the stage's layers floor the camera position (stage v0.37+). */
@@ -307,7 +314,7 @@ export interface StageData {
   scaling: Scaling;
   playerStartZ: PlayerStartZ;
   /** Where each player starts a round (`[PlayerInfo]` `p1startx`...), Ikemen GO's defaults applied, in stage units (stage v0.36+). */
-  playerStarts?: { players: { x: number }[] };
+  playerStarts?: { players: { x: number; y?: number }[] };
 }
 
 /**

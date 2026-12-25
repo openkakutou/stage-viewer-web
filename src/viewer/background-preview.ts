@@ -60,9 +60,19 @@ import {
 // visual vocabulary, so a subtractive highlight would read as another
 // layer failing rather than a selection).
 import { defaultDrawComposition } from "./canvas-draw.ts";
+import { buildChosenLayerLine } from "./chosen-layer.ts";
+import type { DefSourceRequest } from "./def-source.ts";
 import { createDrawPacer } from "./draw-pacer.ts";
+import { groundSource } from "./ground-origin.ts";
 import { buildLayerFacts } from "./layer-facts.ts";
-import { buildLayerList } from "./layer-list.ts";
+import { buildLayerList, layerName } from "./layer-list.ts";
+import {
+  type ReadSpritePixel,
+  createLayerPicker,
+  layersSeenAt,
+} from "./layer-picking.ts";
+import { createSpritePixelReader } from "./layer-pixel.ts";
+import { type LayerReach, farthestCameras, reachOf } from "./layer-reach.ts";
 import {
   INITIAL_VISIBILITY,
   type LayerVisibility,
@@ -73,7 +83,7 @@ import {
 } from "./layer-visibility.ts";
 import { buildMatchMarksView } from "./match-marks-view.ts";
 import { matchMarks, overviewFightersCamera } from "./match-marks.ts";
-import { START_DISTANCE, maxFightersDistance } from "./match-zoom.ts";
+import { maxFightersDistance, startDistance } from "./match-zoom.ts";
 import {
   type ModelPreviewControl,
   type ModelPreviewOptions,
@@ -81,7 +91,9 @@ import {
 } from "./model-preview.ts";
 import {
   DISTANCE_STEPS,
+  type MarkedSetting,
   buildDistanceControl,
+  buildMarksSources,
   buildMarksSwitch,
   buildSpeedSelect,
   buildTransportControls,
@@ -138,6 +150,12 @@ export interface BackgroundPreviewOptions {
   onSeeSource?: (index: number) => void;
   /** Opens the `.def` lines of a background controller, by its place in the file. */
   onSeeController?: (order: number) => void;
+  /** Opens the `.def` lines of a setting of the stage; without it the marks have no such action. */
+  onSeeSetting?: (request: DefSourceRequest) => void;
+  /** Shows the Layers section; without it the line of the chosen layer has no such action. */
+  onShowInLayers?: () => void;
+  /** Reads the pixel a layer has at a point of the canvas. Defaults to the real canvas; injectable for testing. */
+  readSpritePixel?: ReadSpritePixel;
   /** Renders the 3D model layer. Defaults to the real renderer; injectable for testing. */
   renderModelPreview?: typeof defaultRenderModelPreview;
   /** Forwarded to the 3D model layer's own loaders/renderer construction; injectable for testing. */
@@ -357,7 +375,9 @@ export function renderBackgroundPreview(
   function zoomBy(direction: 1 | -1): void {
     if (!camera.zoomEnabled() || farthest <= 0) return;
     if (camera.viewMode() !== "game-window") return;
-    const at = stepOfDistance(camera.fightersDistance() ?? START_DISTANCE);
+    const at = stepOfDistance(
+      camera.fightersDistance() ?? startDistance(loadedStage),
+    );
     const next = Math.min(
       DISTANCE_STEPS,
       Math.max(0, at + direction * ZOOM_KEY_STEPS),
@@ -389,7 +409,7 @@ export function renderBackgroundPreview(
     );
     controls.appendChild(viewModeSelect);
     const distance = buildDistanceControl(
-      stepOfDistance(START_DISTANCE),
+      stepOfDistance(startDistance(loadedStage)),
       (step) => (farthest * step) / DISTANCE_STEPS,
       (step) => camera.setFightersDistance((farthest * step) / DISTANCE_STEPS),
       localeRefreshers,
@@ -402,7 +422,7 @@ export function renderBackgroundPreview(
     }
     syncCameraControls();
     syncStageControls = () => {
-      const at = camera.fightersDistance() ?? START_DISTANCE;
+      const at = camera.fightersDistance() ?? startDistance(loadedStage);
       distance.setStep(stepOfDistance(at));
       viewModeSelect.setAttribute("value", camera.viewMode());
     };
@@ -431,11 +451,29 @@ export function renderBackgroundPreview(
         ),
       );
     }
+    let sources: HTMLElement | null = null;
+    const { onSeeSetting } = options;
+    if (onSeeSetting !== undefined) {
+      const requests: Record<MarkedSetting, DefSourceRequest> = {
+        ground: groundSource(loadedStage.bgDef),
+        walls: { section: "PlayerInfo", key: "leftbound" },
+        camera: { section: "Camera", key: "boundleft" },
+      };
+      sources = buildMarksSources(
+        (setting) => onSeeSetting(requests[setting]),
+        localeRefreshers,
+      );
+    }
     controls.appendChild(
       buildMarksSwitch((shown) => {
         areShown = shown;
-        if (shown) stack.appendChild(marks.element);
-        else marks.element.remove();
+        if (shown) {
+          stack.appendChild(marks.element);
+          if (sources !== null) controls.appendChild(sources);
+        } else {
+          marks.element.remove();
+          sources?.remove();
+        }
         show();
       }, localeRefreshers),
     );
@@ -610,6 +648,23 @@ export function renderBackgroundPreview(
   } else {
     panel.append(list);
   }
+  let onShowInLayers: (() => void) | undefined;
+  if (options.onShowInLayers !== undefined) {
+    onShowInLayers = () => {
+      options.onShowInLayers?.();
+      // The list was hidden when the layer was chosen: it scrolls to it now.
+      layerList.setSelected(chosenIndex, true);
+    };
+  }
+  const chosenLine = buildChosenLayerLine({
+    nameOf: (index) => {
+      const layer = elements[index];
+      if (layer === undefined) return t("background.modelRow", "3D model");
+      return layerName(layer);
+    },
+    onShowInLayers,
+  });
+  localeRefreshers.push(() => chosenLine.retranslate());
   panel.append(areaAround(stack), unreadable.element);
   root.appendChild(panel);
 
@@ -635,6 +690,8 @@ export function renderBackgroundPreview(
     .map((element, index) => (element.type === "anim" ? index : null))
     .filter((index): index is number => index !== null);
 
+  // The layer whose row is selected (the model's included), and the one outlined.
+  let chosenIndex: number | null = null;
   let selectedElementIndex: number | null = null;
   let plan: DrawCommand[] = [];
   let spriteMetaByKey = new Map<string, Sprite>();
@@ -906,7 +963,7 @@ export function renderBackgroundPreview(
   // lie over its model) or with the arrow keys while it has the focus; only the
   // game window has a camera to move, the overview shows everything.
   localeRefreshers.push(
-    bindCameraInput(stack, canvas, camera, localCoordSize.width),
+    bindCameraInput(stack, canvas, camera, localCoordSize.width, chooseLayerAt),
   );
 
   const unsubscribeLocale = onLocaleChange(() => {
@@ -933,6 +990,12 @@ export function renderBackgroundPreview(
     }
   });
 
+  const { onSeeSetting } = options;
+  let onSeeAnimation: ((actionNumber: number) => void) | undefined;
+  if (onSeeSetting !== undefined) {
+    onSeeAnimation = (actionNumber) =>
+      onSeeSetting({ section: `Begin Action ${actionNumber}` });
+  }
   const layerList = buildLayerList({
     elements,
     hasModel: hasModelLayer,
@@ -943,14 +1006,16 @@ export function renderBackgroundPreview(
       return buildLayerFacts({
         layer,
         groups: loadedStage.bgCtrlDefs,
+        animation: loadedStage.animations?.[String(layer.actionNumber)],
+        onSeeAnimation,
+        reach: reachOfLayer(index),
         onSeeController: options.onSeeController,
       });
     },
     onSelect: (index) => {
-      // The model has no outline: selecting its row only marks the row.
-      selectedElementIndex = index === MODEL_LAYER ? null : index;
+      chooseLayer(index);
       layerList.setSelected(index);
-      drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+      chosenLine.show({ index });
     },
     onToggleHidden: (index) => {
       visibility = toggleHidden(visibility, index);
@@ -962,6 +1027,77 @@ export function renderBackgroundPreview(
       showVisibility();
     },
   });
+  function chooseLayer(index: number | null): void {
+    chosenIndex = index;
+    // The model has no outline: selecting its row only marks the row.
+    selectedElementIndex = index === MODEL_LAYER ? null : index;
+    drawComposition(canvas, plan, selectedElementIndex, hasModelLayer);
+  }
+
+  /** Asks the module where a layer is for the two cameras that see the farthest. */
+  async function reachOfLayer(index: number): Promise<LayerReach | null> {
+    const handle = await openedStageHandle();
+    if (handle === null) return null;
+    const cameras = farthestCameras(loadedStage);
+    const tick = Math.floor(playbackState.elapsedTicksExact);
+    const placed: DrawnLayer[] = [];
+    try {
+      for (const seenFrom of [cameras.left, cameras.right]) {
+        const drawn = await defaultDrawStage(
+          handle,
+          tick,
+          seenFrom,
+          view,
+          options.stageBridgeOptions,
+        );
+        const layer = drawn.ok
+          ? drawn.layers.find((candidate) => candidate.index === index)
+          : undefined;
+        if (layer === undefined || layer.placeholder) return null;
+        placed.push(layer);
+      }
+    } catch {
+      // The module could not answer: the layer's other facts stand.
+      return null;
+    }
+    const [left, right] = placed;
+    if (left === undefined || right === undefined) return null;
+    const sprite = spriteMetaByKey.get(
+      spriteRequestKey(left.group, left.image),
+    );
+    if (sprite === undefined) return null;
+    return reachOf(left.placement, right.placement, sprite.width);
+  }
+
+  const picker = createLayerPicker();
+  let readSpritePixel = options.readSpritePixel;
+  /** A click on the stage: the layer seen there, then the ones behind it. */
+  function chooseLayerAt(event: MouseEvent): void {
+    const box = canvas.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return;
+    const at = {
+      x: ((event.clientX - box.left) / box.width) * canvas.width,
+      y: ((event.clientY - box.top) / box.height) * canvas.height,
+    };
+    readSpritePixel ??= createSpritePixelReader();
+    const seen = layersSeenAt(plan, at, readSpritePixel);
+    // The model is behind every 2D layer, and fills the view.
+    if (hasModelLayer && isLayerVisible(visibility, MODEL_LAYER)) {
+      seen.push({ index: MODEL_LAYER, isSolid: true });
+    }
+    const picked = picker.pick(
+      { x: event.clientX, y: event.clientY },
+      seen,
+      chosenIndex,
+    );
+    chooseLayer(picked?.index ?? null);
+    layerList.setSelected(chosenIndex, true);
+    if (picked === null) {
+      chosenLine.showNothing();
+    } else {
+      chosenLine.show(picked);
+    }
+  }
   function showVisibility(): void {
     layerList.showVisibility(visibility);
     modelControl?.setVisible(isLayerVisible(visibility, MODEL_LAYER));
@@ -980,7 +1116,11 @@ export function renderBackgroundPreview(
   modelControl?.onTick(() =>
     showTimeline(Math.floor(playbackState.elapsedTicksExact)),
   );
-  panel.append(builtTimeline.timeline.element, controls);
+  // Side by side where there is room: each row under the stage is taken from it.
+  const underStage = document.createElement("div");
+  underStage.className = "background-preview__under";
+  underStage.append(chosenLine.element, builtTimeline.timeline.element);
+  panel.append(underStage, controls);
 
   // The sheet's list first, then the sprites it is asked for: those of the
   // first picture, then the others, each drawn when it comes.

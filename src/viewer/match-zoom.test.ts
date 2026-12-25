@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { StageData } from "../wasm/types.ts";
 import {
-  START_DISTANCE,
   matchZoomEnabled,
   maxFightersDistance,
+  roundStartZoom,
+  startDistance,
   zoomAtDistance,
 } from "./match-zoom.ts";
 
@@ -153,8 +154,53 @@ describe("matchZoomEnabled", () => {
   });
 });
 
-describe("START_DISTANCE", () => {
-  it("is 140 view pixels, the two fighters 70 either side at the round start", () => {
-    expect(START_DISTANCE).toBe(140);
+describe("startDistance", () => {
+  it("is what the stage's own start places are apart, in view pixels", () => {
+    const stage = {
+      ...stageWith({ localCoordWidth: 1280 }),
+      playerStarts: { players: [{ x: -500 }, { x: 500 }] },
+    } as StageData;
+
+    // Otherworldly Forest: the game has them at -125 and 125.
+    expect(startDistance(stage)).toBe(250);
+  });
+
+  it("is 140 for a stage that gives none", () => {
+    expect(startDistance(stageWith({}))).toBe(140);
+    expect(startDistance(stageWith({ localCoordWidth: 640 }))).toBe(140);
+  });
+});
+
+describe("roundStartZoom", () => {
+  it("is the zoom of the fighters at the stage's own places: 320 / (250 + 200)", () => {
+    const stage = {
+      ...stageWith({ zoomOut: 0.4, tension: 100 }),
+      playerStarts: { players: [{ x: -125 }, { x: 125 }] },
+    } as StageData;
+
+    expect(roundStartZoom(stage)).toBeCloseTo(320 / 450, 10);
+  });
+
+  it("is held by tensionhigh and tensionlow, which keep their height in the view: 240 / (200 + 100)", () => {
+    const stage = stageWith({
+      zoomOut: 0.7,
+      zoomIn: 0.9,
+      tension: 90,
+      tensionHigh: 200,
+      tensionLow: 100,
+    });
+
+    expect(roundStartZoom(stage)).toBeCloseTo(0.8, 10);
+  });
+
+  it("does not read tensionhigh without tensionlow, as the game", () => {
+    const stage = stageWith({
+      zoomOut: 0.7,
+      zoomIn: 0.9,
+      tensionHigh: 300,
+      tensionLow: null,
+    });
+
+    expect(roundStartZoom(stage)).toBe(0.9);
   });
 });

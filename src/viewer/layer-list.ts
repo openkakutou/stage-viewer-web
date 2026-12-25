@@ -33,7 +33,8 @@ export interface LayerList {
   refreshStatuses: (indices: Iterable<number>) => void;
   /** Re-translates every row's text and action labels in place. */
   retranslate: () => void;
-  setSelected: (index: number) => void;
+  /** Selects a layer's row, or none; `reveal` also scrolls the list to it (it was chosen elsewhere). */
+  setSelected: (index: number | null, reveal?: boolean) => void;
   /** Shows each row's actions as the visibility state has them. */
   showVisibility: (visibility: LayerVisibility) => void;
   /** Leaves the rows not built yet unbuilt. */
@@ -58,6 +59,14 @@ interface Row {
   alone: HTMLElement;
   /** Only a 2D layer has `.def` lines to show, and only when the list is given a way to show them. */
   source: HTMLElement | null;
+}
+
+/** A layer's name, with its `id` when it has one: layers often share a name. */
+export function layerName(element: BGElement): string {
+  const name = element.name || t("background.unnamed", "(unnamed)");
+  const id = element.id ?? 0;
+  if (id === 0) return name;
+  return `${name} · id ${id}`;
 }
 
 export function rowSummaryText(element: BGElement): string {
@@ -257,14 +266,19 @@ export function buildLayerList(options: LayerListOptions): LayerList {
       showActions();
       showFacts();
     },
-    setSelected(index) {
+    setSelected(index, reveal = false) {
       if (selected !== null) {
         rows.get(selected)?.row.toggleAttribute("selected", false);
       }
       selected = index;
+      if (index === null) {
+        showFacts();
+        return;
+      }
       const entry = rows.get(index);
       entry?.row.toggleAttribute("selected", true);
       showFacts();
+      if (reveal) entry?.item.scrollIntoView?.({ block: "nearest" });
       if (entry !== undefined && !element.contains(document.activeElement)) {
         moveActionStop(entry);
       }

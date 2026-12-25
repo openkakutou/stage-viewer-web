@@ -21,7 +21,7 @@ function stageWith(
       ...bgDef,
     },
     cameraBounds: { left: -150, right: 150, high: -25, low: 0 },
-    stageBoundaries: { left: -250, right: 250, topBound: 0, bottomBound: 0 },
+    stageBoundaries: { left: -900, right: 900, topBound: 0, bottomBound: 0 },
     playerStarts: { players: [{ x: -70 }, { x: 70 }] },
     ...more,
   } as unknown as StageData;
@@ -111,7 +111,12 @@ describe("matchMarks", () => {
 
   it("keeps the values the .def gives them, in the stage's own units", () => {
     const stage = stageWith(
-      { localCoordWidth: 1280, localCoordHeight: 960, resolvedZOffset: 800 },
+      {
+        localCoordWidth: 1280,
+        localCoordHeight: 960,
+        zOffset: 800,
+        resolvedZOffset: 800,
+      },
       {
         stageBoundaries: {
           left: 900,
@@ -122,11 +127,10 @@ describe("matchMarks", () => {
       },
     );
 
-    expect(matchMarks(stage, START, null, 1).written).toEqual({
-      ground: 800,
-      wallLeft: -1000,
-      wallRight: 900,
-    });
+    const marks = matchMarks(stage, START, null, 1);
+
+    expect(marks.written).toEqual({ wallLeft: -1000, wallRight: 900 });
+    expect(marks.groundName).toBe("Ground (zoffset 800)");
   });
 
   it("frames what the camera can show at the edge of its bounds", () => {
@@ -134,6 +138,28 @@ describe("matchMarks", () => {
 
     // Sideways 150 either way of the start and half a view more; up 25, down 0.
     expect(sight).toEqual({ left: -150, right: 470, top: -25, bottom: 240 });
+  });
+
+  it("ends sideways where the fighters stop taking the camera: their bound and the tension", () => {
+    // Otherworldly Forest: bounds -62.5 to 62.5 and zoomout 0.4 reach 462 either
+    // way, the fighters stop at 220 with no tension; the game's camera stopped
+    // at -20 at zoom 0.8, its left edge at -220.
+    const stage = stageWith(
+      { zoomIn: 0.8, zoomOut: 0.4, tension: 0 },
+      {
+        cameraBounds: { left: -62.5, right: 62.5, high: -300, low: 0 },
+        stageBoundaries: {
+          left: -220,
+          right: 220,
+          topBound: 0,
+          bottomBound: 0,
+        },
+      },
+    );
+
+    const { sight } = matchMarks(stage, { x: 0, y: 0, zoom: 0.8 }, null, 0.8);
+
+    expect([sight.left, sight.right]).toEqual([-16, 336]);
   });
 
   it("takes the game's default start places from a stage that gives none", () => {

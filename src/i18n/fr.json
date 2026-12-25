@@ -74,7 +74,8 @@
     "unreadableSheet": "La feuille de sprites est illisible : {{error}}",
     "unreadablePictures": "Images illisibles : {{pictures}}",
     "unreadableMore": "et {{more}} de plus",
-    "statusUnreadable": "son image est illisible"
+    "statusUnreadable": "son image est illisible",
+    "stageLabelClick": "Stage : faites-le glisser ou utilisez les flèches pour déplacer la caméra, cliquez pour choisir un calque"
   },
   "model": {
     "loadingPreview": "Chargement de l'aperçu 3D…",
@@ -97,7 +98,7 @@
     },
     "help": {
       "preview": "Le stage comme un match le montre. Faites-le glisser ou utilisez les flèches pour déplacer la caméra et voir le parallaxe.",
-      "layers": "Chaque calque du décor, de l'arrière vers l'avant. Sélectionnez-en un pour le cerner sur le stage.",
+      "layers": "Chaque calque du décor, de l'arrière vers l'avant. Sélectionnez-en un, ou cliquez dessus sur le stage, pour le cerner et voir comment il bouge.",
       "details": "Nom, auteur, limites de la caméra et limites du stage.",
       "files": "Les fichiers du dossier d'où ce stage a été lu."
     },
@@ -164,13 +165,50 @@
     "id": "Identifiant pour les contrôleurs (id)",
     "tick": "tick {{tick}}",
     "noController": "Aucun contrôleur n'agit sur ce calque.",
-    "controllers": "Contrôleurs qui agissent sur ce calque ({{count}})"
+    "controllers": "Contrôleurs qui agissent sur ce calque ({{count}})",
+    "animation": "Joue une animation (actionno)",
+    "noAction": "{{action}} : le stage n'a pas cette action",
+    "oneFrame": "{{action}} : 1 image, qui reste",
+    "framesThenStays": "{{action}} : {{frames}} images, {{times}} ticks, puis la dernière reste",
+    "framesAlike": "{{action}} : {{frames}} images, {{time}} ticks chacune, {{total}} en tout",
+    "frames": "{{action}} : {{frames}} images, {{times}} ticks, {{total}} en tout",
+    "seeAnimation": "Voir les images de l'animation",
+    "reach": "Aux bouts de la caméra, zoom arrière",
+    "covers": "couvre l'écran",
+    "shortBoth": "il manque {{left}} px à son image à gauche, {{right}} px à droite",
+    "shortLeft": "il manque {{left}} px à son image à gauche",
+    "shortRight": "il manque {{right}} px à son image à droite"
   },
   "marks": {
     "switch": "Sol, combattants et limites",
     "ground": "Sol (zoffset {{value}})",
     "description": "La ligne du sol, la place des deux combattants, et les limites des combattants et de la caméra",
     "sight": "Fin de ce que montre la caméra",
-    "wall": "Limite des combattants ({{value}})"
+    "wall": "Limite des combattants ({{value}})",
+    "groundLinked": "Sol ({{value}} : zoffset {{zoffset}}, déplacé par le calque d'id {{id}})",
+    "groundModel": "Sol ({{value}}, d'après l'offset du modèle)",
+    "sources": "Voir la source",
+    "sourceOf": "{{name}} : voir la source",
+    "sourceGround": "Sol",
+    "sourceWalls": "Combattants",
+    "sourceCamera": "Caméra"
+  },
+  "chosenLayer": {
+    "hint": "Cliquez sur le stage pour choisir le calque que vous pointez.",
+    "nothing": "Aucun calque n'est visible à cet endroit.",
+    "oneOf": "{{layer}} · {{place}} sur {{count}} calques ici : cliquez encore pour celui de derrière",
+    "showInLayers": "Voir dans Calques",
+    "lastOf": "{{layer}} · {{place}} sur {{count}} calques ici : cliquez encore pour celui de devant"
+  },
+  "controllers": {
+    "heading": "Contrôleurs du décor",
+    "none": "Ce stage n'a aucun contrôleur de décor.",
+    "every": "Tous les contrôleurs ({{number}})",
+    "everyLayer": "agit sur tous les calques",
+    "noSuchLayer": "id {{ids}}, aucun calque de ce numéro",
+    "actsOn": "agit sur {{layers}}",
+    "actsOnMore": "agit sur {{layers}} et {{more}} de plus",
+    "lostOne": "1 contrôleur n'agit sur aucun calque : aucun calque n'a son id.",
+    "lostMany": "{{number}} contrôleurs n'agissent sur aucun calque : aucun calque n'a leur id."
   }
 }

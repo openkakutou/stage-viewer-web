@@ -87,7 +87,7 @@ export function buildMatchMarksView(): MatchMarksView {
     element,
     show(marks) {
       const { ground, fighters, wallLeft, wallRight, sight, zoom } = marks;
-      const { written } = marks;
+      const { written, groundName } = marks;
       const { width, height } = GAME_VIEW;
       element.setAttribute(
         "aria-label",
@@ -105,9 +105,6 @@ export function buildMatchMarksView(): MatchMarksView {
         ...outlined(`M ${wallRight} 0 V ${height}`, "wall"),
         ...outlined(`M 0 ${ground} H ${width}`, "ground"),
       ];
-      const groundName = t("marks.ground", "Ground (zoffset {{value}})", {
-        value: String(written.ground),
-      });
       const labels: HTMLElement[] = [];
       if (ground < height * ROOM_UNDER_GROUND) {
         labels.push(label(groundName, 2, ground + 2, "below"));

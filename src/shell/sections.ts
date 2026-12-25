@@ -36,7 +36,7 @@ export const SECTIONS: readonly SectionInfo[] = [
     labelDefault: "Layers",
     helpKey: "shell.help.layers",
     helpDefault:
-      "Every background layer, back to front. Select one to outline it on the stage.",
+      "Every background layer, back to front. Select one, or click it on the stage, to outline it and see how it moves.",
     featureKey: "launchScreen.features.layers",
     featureDefault: "every background layer, to outline, hide or show alone.",
   },

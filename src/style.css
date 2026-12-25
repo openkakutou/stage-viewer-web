@@ -515,6 +515,97 @@ wuik-app-shell {
 .background-preview__unreadable[hidden] {
   display: none;
 }
+/*
+ * The layer chosen, under the stage. Its height never changes, whatever it
+ * says: a second click must land on the same place of the stage.
+ */
+.background-preview__under {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wuik-space-2) var(--wuik-space-5);
+}
+.background-preview__under .background-preview__timeline {
+  /* The lanes open across the whole width. */
+  position: static;
+  flex: 1 1 24rem;
+}
+.chosen-layer {
+  display: flex;
+  flex: 1 1 24rem;
+  min-width: 0;
+  align-items: center;
+  gap: var(--wuik-space-2);
+  font-size: var(--wuik-font-size-sm);
+}
+.chosen-layer__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chosen-layer wuik-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.chosen-layer wuik-button[hidden] {
+  display: inline-block;
+  visibility: hidden;
+}
+/* The list is beside the stage there. */
+.layers-layout .chosen-layer .chosen-layer__row {
+  display: none;
+}
+.background-preview__marks-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wuik-space-2);
+  font-size: var(--wuik-font-size-sm);
+}
+.stage-controllers {
+  margin-top: var(--wuik-space-4);
+}
+.stage-controllers h3 {
+  margin: 0 0 var(--wuik-space-2);
+}
+.stage-controllers p {
+  margin: 0;
+}
+.stage-controllers__lost {
+  padding-left: var(--wuik-space-2);
+  border-left: var(--wuik-border-width-strong) solid var(--wuik-color-error);
+}
+.stage-controllers summary {
+  cursor: pointer;
+}
+.stage-controllers summary:focus-visible {
+  outline: var(--wuik-focus-ring-width) solid var(--wuik-color-focus);
+  outline-offset: 2px;
+}
+.stage-controllers__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wuik-space-2);
+  margin: var(--wuik-space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+.stage-controllers__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wuik-space-1) var(--wuik-space-3);
+  font-size: var(--wuik-font-size-sm);
+}
+.stage-controllers__item span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* How the selected layer moves, under its row. */
 .layer-facts {
   flex: 1 0 100%;
@@ -537,6 +628,9 @@ wuik-app-shell {
 .layer-facts__list dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.layer-facts__animation-source {
+  margin-top: var(--wuik-space-2);
 }
 .layer-facts__heading {
   margin: var(--wuik-space-3) 0 var(--wuik-space-1);
@@ -762,11 +856,38 @@ wuik-app-shell {
   /* The stage above the list: a box of its own shape, the list under it scrolling. */
   .layers-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 45%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 55%) minmax(0, 1fr);
   }
 
   .layers-layout:has(.layers-layout__stage:empty) {
     grid-template-rows: minmax(0, 1fr);
+  }
+
+  /* Two lines for the layer's name. */
+  .chosen-layer__text {
+    height: 2lh;
+    white-space: normal;
+  }
+
+  .background-preview__marks-sources span {
+    display: none;
+  }
+
+  /* What plays the stage is with the list; what frames it stays in the Preview. */
+  .layers-layout .background-preview {
+    gap: var(--wuik-space-2);
+  }
+
+  .layers-layout
+    :is(
+      .background-preview__view-mode,
+      .background-preview__distance,
+      .background-preview__marks,
+      .background-preview__marks-sources,
+      .background-preview__timeline-groups,
+      .chosen-layer
+    ) {
+    display: none;
   }
 
   /* A layer's row takes the width, its two actions go under it. */

@@ -148,6 +148,21 @@ describe("bindCameraInput", () => {
     );
   });
 
+  it("says a click chooses a layer when it does", () => {
+    const target = document.createElement("div");
+    bindCameraInput(
+      target,
+      target,
+      createCameraController(stage(), vi.fn()),
+      320,
+      vi.fn(),
+    );
+
+    expect(target.getAttribute("aria-label")).toBe(
+      "Stage: drag it or use the arrow keys to move the camera, click it to choose a layer",
+    );
+  });
+
   it("moves the camera 8 units with an arrow key and ignores other keys", () => {
     const { target, controller } = bound();
 

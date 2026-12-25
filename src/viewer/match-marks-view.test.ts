@@ -9,7 +9,8 @@ const marks: MatchMarks = {
   wallRight: 410,
   sight: { left: -150, right: 470, top: -25, bottom: 240 },
   zoom: 1,
-  written: { ground: 200, wallLeft: -250, wallRight: 250 },
+  written: { wallLeft: -250, wallRight: 250 },
+  groundName: "Ground (zoffset 200)",
 };
 
 function pathOf(element: Element, name: string): string[] {

@@ -214,7 +214,7 @@ test("the layer rows and the Details section are reached and used with the keybo
     page.locator("wuik-tabs [role=tab][aria-selected=true]"),
   ).toHaveText("Layers");
 
-  // Tab: the section, its help, the stage, the model's row, Hide, Show alone.
+  // Tab: the section, its help, the stage, what plays it, the model's row, Hide, Show alone.
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("wuik-tab-panel");
   // The "?" beside the heading holds the section's sentence.
@@ -223,8 +223,15 @@ test("the layer rows and the Details section are reached and used with the keybo
   // The stage is beside the list now: one stop of its own, before the list.
   await page.keyboard.press("Tab");
   expect(await focusChain(page)).toBe("div");
-  await page.keyboard.press("Tab");
-  expect(await focusChain(page)).toBe("wuik-list-row > button");
+  const played: string[] = [];
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press("Tab");
+    played.push(await focusChain(page));
+    if (played.at(-1) === "wuik-list-row > button") break;
+  }
+  expect(played[0]).toBe("wuik-slider > input");
+  expect(played).toContain("wuik-button > button");
+  expect(played.at(-1)).toBe("wuik-list-row > button");
   await page.keyboard.press("Enter");
   await expect(
     page.locator(".background-preview__row").first(),

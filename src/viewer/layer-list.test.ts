@@ -91,6 +91,32 @@ describe("the source of a layer", () => {
   });
 });
 
+describe("a layer chosen on the stage", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("has its row selected and brought in sight, and none is once nothing is chosen", () => {
+    const { list } = build({
+      factsOf: () => document.createElement("dl"),
+    });
+    const item = items(list.element)[2] as HTMLElement;
+    item.scrollIntoView = vi.fn();
+
+    list.setSelected(2);
+    expect(item.scrollIntoView).not.toHaveBeenCalled();
+    list.setSelected(2, true);
+
+    expect(item.scrollIntoView).toHaveBeenCalledOnce();
+    expect(rowOf(item).hasAttribute("selected")).toBe(true);
+    expect(list.element.querySelectorAll("dl")).toHaveLength(1);
+
+    list.setSelected(null, true);
+    expect(list.element.querySelector("[selected]")).toBeNull();
+    expect(list.element.querySelector("dl")).toBeNull();
+  });
+});
+
 describe("the Layers list", () => {
   afterEach(async () => {
     document.body.innerHTML = "";

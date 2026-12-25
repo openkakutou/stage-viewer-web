@@ -17,17 +17,16 @@ export function canvasFactor(localCoordWidth: number): number {
 }
 
 /**
- * The camera the game window looks through: Ikemen GO's `Pos` is relative to
- * the stage's `startx`/`starty`, so it is the origin, at the zoom a match
- * opens at (`roundStartZoom`), or at `zoom` when the fighters' distance sets
- * one. `panX` is how far the camera has moved, in view pixels.
+ * A camera of the game window, `x` view pixels from the stage's origin, at the
+ * zoom a match opens at (`roundStartZoom`), or at `zoom` when the fighters'
+ * distance sets one. Where a round starts is `round-start.ts`'s.
  */
 export function gameWindowCamera(
   stage: StageData,
-  panX: number,
+  x: number,
   zoom: number = roundStartZoom(stage),
 ): BGCamera {
-  return { x: panX, y: 0, zoom };
+  return { x, y: 0, zoom };
 }
 
 /**
@@ -65,7 +64,7 @@ export function groundLevel(stage: StageData, zoom: number): number {
 /**
  * The overview's camera: one that shows everything the game's camera can
  * reach, from its ground up. Horizontally it is centred on the middle of the
- * bounds (`boundleft`/`boundright`, relative to `startx`) and zoomed out until
+ * bounds (`boundleft`/`boundright`) and zoomed out until
  * the bounds plus one view at the widest zoom out (`zoomout`) fit the canvas;
  * the height of the bounds does not drive the zoom, so a tall stage loses what
  * is above the top of the canvas, never its ground. Vertically its bottom edge
@@ -88,16 +87,14 @@ export function overviewCamera(stage: StageData, panX: number): BGCamera {
     GAME_VIEW.width / zoomOut;
   const zoom = GAME_VIEW.width / reachWidth;
 
-  const startX = bgDef.cameraStartX ?? 0;
-  const startY = bgDef.cameraStartY ?? 0;
-  const middleX = (cameraBounds.left + cameraBounds.right) / 2 - startX;
+  const middleX = (cameraBounds.left + cameraBounds.right) / 2;
 
   const gameZoom = gameWindowCamera(stage, 0).zoom;
   const artScale = bgDef.hires ? 0.5 : 1;
   const ground = (bgDef.resolvedZOffset ?? 0) * localScale;
   const correction = aspectCorrection(bgDef, localScale);
   const anchorBottom = bgDef.zoomAnchorBottom ?? bgDef.autoZoom ?? false;
-  const lowestGameY = (cameraBounds.low - startY) * localScale * gameZoom;
+  const lowestGameY = cameraBounds.low * localScale * gameZoom;
   // The stage y at the bottom of the game window at its lowest camera, times
   // the game zoom and `k`.
   const bottom =
